@@ -13,6 +13,7 @@
 import { W, H, sky, label, clamp, lerp, glow, star, vignette, rr, emoji } from "../kit/draw.js";
 import { motes, twinkles } from "../kit/scene.js";
 import { clampScore } from "../kit/results.js";
+import { pitchPlan } from "../kit/voiceprofile.js";
 
 // Each picture: a line from left to right, as a height 0 (low voice) .. 1 (high voice) for x 0..1.
 const tri = (x, n) => { const k = (x * n) % 1; return k < 0.5 ? k * 2 : 2 - k * 2; };
@@ -166,11 +167,13 @@ const def = {
     const sensors = ctx.mode === "sensors" && ctx.mic;
     const flow = ctx.variant === "flow";
     const reuse = sensors && lastCenter && Date.now() - lastCenter.at < REUSE_MS && !ctx.config.recalibrate;
+    // Level 0 (My Voice): the child's own middle note, and a range that fits their voice
+    const plan = sensors && !reuse && !ctx.config.recalibrate ? pitchPlan(L.range) : null;
     const g = {
       done: false,
-      phase: sensors && !reuse ? "check" : "ready",
+      phase: sensors && !reuse && !plan ? "check" : "ready",
       phaseT: 0,
-      center: reuse ? lastCenter.hz : DEFAULT_HZ,
+      center: reuse ? lastCenter.hz : plan ? plan.center : DEFAULT_HZ,
       checkHz: [], checkTries: 0,
       pic: 0,
       p: 0,                 // how far along the picture the brush is, 0..1
@@ -184,16 +187,17 @@ const def = {
       voiceT: 0, playT: 0, silentT: 0, whisperT: 0,
       lowHz: null, highHz: null,
       revealT: 0,
-      range: L.range, tol: L.tol,
+      range: plan ? plan.range : L.range, tol: L.tol, baseRange: plan ? plan.range : L.range,
       track: new PitchTrack(), pushT: 0, quietRun: 0,
     };
     if (reuse) ctx.event("voice_check_reused", { center_hz: Math.round(g.center) });
+    if (plan) ctx.event("voice_profile_used", { center_hz: Math.round(plan.center), range_semitones: Math.round(plan.range * 10) / 10 });
     // Easier after 2 pictures painted poorly: a wider band and a smaller range of notes needed.
     // Harder after 2 good pictures: a narrower band.
     g.adaptive = ctx.makeAdaptive({ upAfter: 2, downAfter: 2 });
     const retune = () => {
       g.tol = g.adaptive.scale(L.tol, 0.2, -0.12);
-      g.range = g.adaptive.scale(L.range, -0.12, 0);
+      g.range = g.adaptive.scale(g.baseRange, -0.12, 0);
     };
     const picture = () => PICTURES[L.pictures[g.pic]];
     const name = (id) => ctx.t("pic_" + id);
@@ -284,7 +288,11 @@ const def = {
       if (want != null) g.brushH = lerp(g.brushH, want, Math.min(1, dt * 9));
       g.on = on;
       if (on) { g.voiceT += dt; g.silentT = 0; } else g.silentT += dt;
-      if (on || flow) g.p = Math.min(1, g.p + dt / L.sec);
+      // Brush keeps going: it carries on through short breaths, but waits after 3 s of silence (a picture
+      // never paints itself). In both ways of playing, a long silence brings a reminder.
+      if (on || (flow && g.silentT < 3)) g.p = Math.min(1, g.p + dt / L.sec);
+      if (on) g.remindT = 0;
+      else if (ctx.mode === "sensors" && !(ctx.mic && ctx.mic.selfSound) && (g.remindT = (g.remindT || 0) + dt) > 8) { g.remindT = 0; ctx.event("paint_reminder", {}); ctx.say("pitchReady", { p: name(L.pictures[g.pic]) }); }
       const target = picture().f(g.p);
       const err = Math.abs(g.brushH - target);
       g.good = on && err <= g.tol;

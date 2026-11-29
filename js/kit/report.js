@@ -27,6 +27,13 @@ export function describe(result) {
       if (m.avg_response_ms != null) out.push(t("r_glide_response", { s: Math.max(1, sec(m.avg_response_ms / 1000)) }));
       if (m.personal_voice_check === false) out.push(t("r_glide_nocheck"));
       break;
+    case "voice":
+      out.push(t("r_voice_sounds", { n: m.sounds_learnt ?? 0, m: m.sounds_total ?? 10 }));
+      if (m.vowels_learnt && m.vowels_learnt.length) out.push(t("r_vowels_done", { list: m.vowels_learnt.map((v) => LETTER[v] || v).join(", ") }));
+      if (m.low_note_hz && m.high_note_hz) out.push(t("r_voice_range", { lo: m.low_note_hz, hi: m.high_note_hz, st: m.range_semitones }));
+      if (m.longest_aaa_sec) out.push(t("r_voice_hold", { s: m.longest_aaa_sec }));
+      if (m.skipped_by_grown_up) out.push(t("r_voice_skipped"));
+      break;
     case "pitch":
       out.push(t("r_pitch_pictures", { done: m.pictures_done, total: m.pictures_total, good: m.pictures_good ?? 0 }));
       if (m.accuracy_pct != null) out.push(t("r_pitch_match", { p: m.accuracy_pct }));

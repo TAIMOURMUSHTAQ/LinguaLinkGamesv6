@@ -2,7 +2,7 @@
 // No audio is stored or sent anywhere.
 import { speakerBusy } from "./audio.js";
 import { Vad } from "./vad.js";
-import { fingerprint, meanPrint, matchTemplate, nearestTemplate, templateDistance } from "./vowelprint.js";
+import { fingerprint, meanPrint, matchTemplate, nearestTemplate, templateDistance, clearlyOtherByReference, referenceDistances } from "./vowelprint.js";
 import { VOWELS, voiceType, vowelDistances, nearestVowel, matchesVowel, clearVowel, humRatio, HUM_RATIO, directionFrom, formantsFrom, cleanSpectrum, bandEnergy, isHiss } from "./vowel.js";
 
 // ---------- pure helpers (unit tested) ----------
@@ -416,9 +416,37 @@ export class Mic {
   // O and U are not held against each other: on real devices that is the reading that misleads (an O
   // read as U), and the fingerprint keeps them apart once learnt.
   clearlyOtherThan(target) {
+    this.otherVowel = null;
+    // the reference fingerprints (vowelprint.js): known before the child's own vowels are learnt, so an
+    // "ooo" said when E is asked is caught even if O has not been learnt yet
+    const byRef = this.print ? clearlyOtherByReference(this.print, target) : null;
+    if (byRef) { this.otherVowel = byRef; return true; }
     if (!this.vowelDist) return false;
     const near = { ooo: "uuu", uuu: "ooo" }[target];
-    return VOWELS.some((v) => v !== target && v !== near && clearVowel(this.vowelDist, v, 0.25));
+    const other = VOWELS.find((v) => v !== target && v !== near && clearVowel(this.vowelDist, v, 0.25));
+    if (other) { this.otherVowel = other; return true; }
+    return false;
+  }
+
+  // How close the sound is to the target vowel, 0..1 (a graded match, not all-or-nothing). With the
+  // child's own fingerprint for the target: 1 within its usual spread, 0 far away, and 0 if the sound is
+  // clearly closer to another learnt vowel. Before that, from the reference fingerprints: 1 when the
+  // target is clearly the closest vowel, 0 when another vowel is clearly closer (O and U not held
+  // against each other).
+  similarity(target) {
+    if (!this.print) return 0;
+    const c01 = (x) => Math.max(0, Math.min(1, x));
+    const tpl = this.templates[target];
+    if (tpl) {
+      const d = templateDistance(this.print, tpl);
+      for (const [v, o] of Object.entries(this.templates)) if (v !== target && o && templateDistance(this.print, o) < d * 0.8) return 0;
+      return c01((4.5 - d) / 3.5);
+    }
+    const d = referenceDistances(this.print);
+    const near = { ooo: "uuu", uuu: "ooo" }[target];
+    let other = Infinity;
+    for (const v of Object.keys(d)) if (v !== target && v !== near) other = Math.min(other, d[v]);
+    return c01((other / d[target] - 0.7) / 0.6);
   }
 
   // The learnt vowel the sound is clearly closest to, or null.
@@ -437,6 +465,13 @@ export class Mic {
     // "eee" also keeps most of its energy low (its first resonance is low), but it has a strong high
     // second resonance; a hum has none: a sound with one above 1500 Hz is never a hum.
     if (this.formants && this.formants.f2 > 1500) return false;
+    // a hum's fingerprint is nearest to the hum or a dark vowel (U, O); a child's "eee" with a weak upper
+    // resonance (nearest to I, E or A) is not a hum
+    if (this.print) {
+      const d = referenceDistances(this.print);
+      let best = null; for (const v of Object.keys(d)) if (!best || d[v] < d[best]) best = v;
+      if (!["mmm", "uuu", "ooo"].includes(best)) return false;
+    }
     return this.periodic && !this.hiss && this.humRatio != null && this.humRatio < (limit || HUM_RATIO);
   }
 

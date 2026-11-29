@@ -16,15 +16,16 @@ import { clampScore } from "../kit/results.js";
 import { savedVowels, rememberVowels, savedPrints, rememberPrints, learnPrint, VOWEL_LETTER } from "../kit/vowelcheck.js";
 import { learnVowel } from "../kit/vowel.js";
 import { speakWord } from "../kit/audio.js";
+import { noteRound } from "../kit/voiceprofile.js";
 
 // lenience: 1 accepts close neighbours (ooo for uuu), 0 needs a clear match. It tightens level by level.
 // target: seconds of the sound for each balloon: 5, 10, 15, 20, 25.
 export const LEVELS = [
-  { name: "First Puffs", partial: 0.6, goal: "Say A, E and O. Each sound for 5 seconds to blow up the balloon.", target: 5, rounds: 3, continuous: false, steadyTol: null, lenience: 1, sounds: ["aah", "ehh", "ooo"], settings: { target_sec: 5, rounds: 3, lenience: 1 } },
-  { name: "Bigger Balloons", partial: 0.5, goal: "A, E and O, 10 seconds each, twice. Take a breath when you need to.", target: 10, rounds: 6, continuous: false, steadyTol: null, lenience: 0.8, sounds: ["ooo", "aah", "ehh"], settings: { target_sec: 10, rounds: 6, lenience: 0.8 } },
-  { name: "High in the Sky", partial: 0.4, goal: "A, E and O, 15 seconds each, twice. Keep the sound clear.", target: 15, rounds: 6, continuous: false, steadyTol: null, lenience: 0.6, sounds: ["ehh", "ooo", "aah"], settings: { target_sec: 15, rounds: 6, lenience: 0.6 } },
-  { name: "Gentle Voice", partial: 0, goal: "A, E and O, 20 seconds each, twice, with a steady voice.", target: 20, rounds: 6, continuous: false, steadyTol: 8, lenience: 0.4, sounds: ["aah", "ooo", "ehh"], settings: { target_sec: 20, rounds: 6, steady_tolerance_db: 8, lenience: 0.4 } },
-  { name: "Over the Mountains", partial: 0, goal: "A, E and O, 25 seconds each, twice: smooth, steady and clear.", target: 25, rounds: 6, continuous: false, steadyTol: 6, lenience: 0.25, sounds: ["ooo", "ehh", "aah"], settings: { target_sec: 25, rounds: 6, steady_tolerance_db: 6, lenience: 0.25 } },
+  { name: "First Puffs", minSim: 0.2, partial: 0.6, goal: "Say A, E and O. Each sound for 5 seconds to blow up the balloon.", target: 5, rounds: 3, continuous: false, steadyTol: null, lenience: 1, sounds: ["aah", "ehh", "ooo"], settings: { target_sec: 5, rounds: 3, lenience: 1 } },
+  { name: "Bigger Balloons", minSim: 0.3, partial: 0.5, goal: "A, E and O, 10 seconds each, twice. Take a breath when you need to.", target: 10, rounds: 6, continuous: false, steadyTol: null, lenience: 0.8, sounds: ["ooo", "aah", "ehh"], settings: { target_sec: 10, rounds: 6, lenience: 0.8 } },
+  { name: "High in the Sky", minSim: 0.45, partial: 0.4, goal: "A, E and O, 15 seconds each, twice. Keep the sound clear.", target: 15, rounds: 6, continuous: false, steadyTol: null, lenience: 0.6, sounds: ["ehh", "ooo", "aah"], settings: { target_sec: 15, rounds: 6, lenience: 0.6 } },
+  { name: "Gentle Voice", minSim: 0.6, partial: 0, goal: "A, E and O, 20 seconds each, twice, with a steady voice.", target: 20, rounds: 6, continuous: false, steadyTol: 8, lenience: 0.4, sounds: ["aah", "ooo", "ehh"], settings: { target_sec: 20, rounds: 6, steady_tolerance_db: 8, lenience: 0.4 } },
+  { name: "Over the Mountains", minSim: 0.7, partial: 0, goal: "A, E and O, 25 seconds each, twice: smooth, steady and clear.", target: 25, rounds: 6, continuous: false, steadyTol: 6, lenience: 0.25, sounds: ["ooo", "ehh", "aah"], settings: { target_sec: 25, rounds: 6, steady_tolerance_db: 6, lenience: 0.25 } },
 ];
 
 // The sound for each round, cycling through the level's list.
@@ -42,6 +43,7 @@ export function scoreBreeze({ roundsDone, rounds, steadyPct = null }) {
 const READY_SEC = 2.2; // the round's prompt ("Say A, aaa") is shown and said before it listens
 const LEARN_SEC = 1.6; // voice time used to learn a vowel the first time it is held
 const MATCH_SEC = 0.2; // the right sound must last this long before the balloon fills
+const REPROMPT_SEC = 8; // silence this long: the round's sound is said again (the round never ends by itself)
 
 const BALLOON = { aah: "#ff7aa2", ooo: "#7ab8ff", ehh: "#9be38f", eee: "#ffc94a", uuu: "#c49bff" };
 const STEPS = 4; // the balloon grows in visible steps, each marked on the ring
@@ -165,7 +167,6 @@ const def = {
     // The hold time is the level's (5, 10, 15, 20 or 25 s) and never changes. Easier: the sound may be
     // a little less exact, and the steadiness band is wider. Harder: the reverse.
     g.adaptive = ctx.makeAdaptive({ upAfter: 2, downAfter: 1 });
-    const limitFor = (target) => target * 2 + 10; // seconds allowed per round, breaths included
 
     // No voice check at the start: each round asks for its own sound, and the game learns the child's
     // vowel the first time it is held (learnVowel). Vowels learnt earlier this visit are reused.
@@ -193,13 +194,32 @@ const def = {
       g.learn = sensors0 && !known ? { sound: g.sound, samples: [], prints: [], lastPrint: null, voiceT: 0 } : null;
       ctx.event("round_start", { round: g.round + 1, sound: g.sound, target_sec: g.target, learning: !!g.learn });
       // the prompt is always said (not only with spoken instructions on): "Say A, aaa"
+      sayPrompt();
+      g.quietT = 0;
+    };
+    // "Say A, aaa": at the start of each round, and again after REPROMPT_SEC of silence
+    const sayPrompt = () => {
       if (ctx.mode === "sensors") speakWord(ctx.t("sayLetter", { l: VOWEL_LETTER[g.sound], s: ctx.t("snd_" + g.sound) }), ctx.lang || "en");
       else ctx.say("sayTarget", { s: ctx.t("snd_" + g.sound) });
+    };
+    // A grown-up can move on from a round; otherwise a round waits for the child (no time limit).
+    const skipRound = () => {
+      if (g.celebrate > 0 || g.done) return;
+      g.holds.push(g.roundLongest);
+      if (ctx.mode === "sensors") noteRound(false);
+      ctx.event("round_skipped", { round: g.round + 1, sound: g.sound, target_sec: g.target, longest_hold_sec: Math.round(g.roundLongest * 10) / 10, time_sec: Math.round(g.roundTime * 10) / 10 });
+      g.adaptive.miss(ctx.time);
+      ctx.sfx.soft();
+      g.failed = true;
+      celebrate(1.4);
     };
     const celebrate = (sec) => { g.celebrate = sec; g.celebrateLen = sec; };
 
     if (ctx.mode === "touch") {
-      ctx.setControls([{ id: "hold", kind: "hold", label: ctx.t("holdButton"), onDown: () => (g.touchDown = true), onUp: () => (g.touchDown = false) }]);
+      ctx.setControls([{ id: "hold", kind: "hold", label: ctx.t("holdButton"), onDown: () => (g.touchDown = true), onUp: () => (g.touchDown = false) },
+        { id: "skip", kind: "tap", label: ctx.t("skip"), onTap: skipRound }]);
+    } else {
+      ctx.setControls([{ id: "skip", kind: "tap", label: ctx.t("skip"), onTap: skipRound }]);
     }
 
     g.start = () => newRound();
@@ -260,14 +280,21 @@ const def = {
         // Full speed for the sound asked for. On the first levels any voice still fills the balloon,
         // more slowly (L.partial), so the game always answers the child; the last levels are strict.
         // While a vowel is being learnt, the child's voice counts in full.
-        const partial = g.learn && !(mic.clearlyOtherThan && mic.clearlyOtherThan(g.sound)) ? 1 : (L.partial || 0);
+        // A voice that is clearly another vowel (the reference fingerprints or the resonances say so)
+        // never counts, on any level, and is never learnt: only a sound the test is unsure of gets the
+        // slower fill.
+        const other = !match && heard && mic.clearlyOtherThan ? mic.clearlyOtherThan(g.sound) : false;
+        // A graded match: the closer the sound is to the vowel asked for, the faster the balloon fills.
+        // Each level sets how close it must be (L.minSim: 0.2 on level 1 up to 0.7 on level 5).
+        const sim = !match && heard && !other && mic.similarity ? mic.similarity(g.sound) : null;
+        const partial = other ? 0 : g.learn ? 1 : sim != null ? (sim >= L.minSim ? Math.max(0.3, sim) : 0) : (L.partial || 0);
         g.rate = match && g.matchT >= MATCH_SEC ? 1 : heard && partial > 0 ? partial : 0;
         voicing = g.rate > 0;
         if (match) { g.targetFrames++; g.wrongT = 0; g.heardAs = null; }
         else if (mic.voiced || mic.speech) {
           g.wrongT += dt;
           // the learnt fingerprints name the sound when there are any; the resonances otherwise
-          const as = mic.templates && Object.keys(mic.templates).length ? mic.heardTemplate(0.5) : mic.vowel;
+          const as = (other && mic.otherVowel) || (mic.templates && Object.keys(mic.templates).length ? mic.heardTemplate(0.5) : mic.vowel);
           if (as && as !== g.sound) g.heardAs = as;
         }
         else { g.wrongT = Math.max(0, g.wrongT - dt * 2); if (g.wrongT === 0) g.heardAs = null; }
@@ -302,6 +329,7 @@ const def = {
       g.lift = g.progress * 0.6;
       if (g.progress >= 1) {
         g.roundsDone++;
+        if (sensors) noteRound(true);
         (g.doneRounds ||= {})[g.round] = true;
         g.holds.push(g.roundLongest);
         g.bySound[g.sound].done++;
@@ -312,15 +340,10 @@ const def = {
         ctx.fx.burst(W / 2, 220, { n: 30 });
         ctx.praise(W / 2, 560);
         celebrate(2.6);
-      } else if (g.roundTime > limitFor(g.target)) {
-        g.holds.push(g.roundLongest);
-        g.bySound[g.sound].longest_hold_sec = Math.max(g.bySound[g.sound].longest_hold_sec, Math.round(g.roundLongest * 10) / 10);
-        ctx.event("round_timeout", { round: g.round + 1, sound: g.sound, target_sec: g.target, longest_hold_sec: Math.round(g.roundLongest * 10) / 10 });
-        g.adaptive.miss(ctx.time);
-        ctx.sfx.soft();
-        ctx.fx.text(ctx.t("tryRoundAgain"), W / 2, 560, "#fff");
-        g.failed = true;
-        celebrate(2.2);
+      } else {
+        // no time limit: after a while without the sound, say it again and keep waiting
+        g.quietT = voicing ? 0 : (g.quietT || 0) + dt;
+        if (g.quietT > REPROMPT_SEC) { g.quietT = 0; g.reminders = (g.reminders || 0) + 1; ctx.event("round_reminder", { round: g.round + 1, sound: g.sound }); sayPrompt(); }
       }
     };
 

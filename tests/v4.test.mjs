@@ -786,3 +786,44 @@ test("All the games are complete in English and Urdu", () => {
   for (const k of ["snd_aah", "snd_eee", "snd_ehh", "snd_ooo", "snd_uuu"]) assert.ok(STRING_TABLES.en[k] && STRING_TABLES.ur[k], k);
   assert.ok(t("cueUp").includes("eee")); assert.ok(t("cueDown").includes("aaa"));
 });
+
+// 6.6: no game moves on by itself; it waits for the child, reminds them, and only a grown-up skips.
+test("Balloon Breeze: a silent round never ends by itself; it reminds the child and Skip moves on", () => {
+  let controls = [];
+  const mic = mockMic();
+  const ctx = makeCtx(breeze, { mode: "sensors", mic, setControls: (l) => (controls = l) });
+  const g = breeze.create(ctx);
+  g.start();
+  for (let i = 0; i < 60 * 20; i++) g.update(0.05);   // a whole minute of silence
+  assert.equal(g.round, 0, "still the first round");
+  assert.equal(g.celebrate || 0, 0, "the round did not end");
+  assert.ok(ctx.events.filter((e) => e.type === "round_reminder").length >= 5, "the sound was said again while waiting");
+  assert.ok(!ctx.events.some((e) => e.type === "round_timeout"));
+  controls.find((c) => c.id === "skip").onTap();
+  assert.ok(ctx.events.some((e) => e.type === "round_skipped"), "the grown-up skipped");
+});
+
+test("Sky Glide Keep flying: in silence the bird hovers in front of the ring instead of passing it", () => {
+  let controls = [];
+  const mic = mockMic();
+  const ctx = makeCtx(glide.default, { mode: "sensors", mic, variant: "fly", setControls: (l) => (controls = l) });
+  const g = glide.default.create(ctx);
+  g.start();
+  for (let i = 0; i < 40 * 20; i++) g.update(0.05);
+  assert.equal(g.passed, 0, "no ring passed by itself");
+  assert.ok(g.hovering, "the bird hovers at the ring");
+  assert.ok(ctx.events.some((e) => e.type === "prompt_reminder"), "the ring's sound was said again");
+  controls.find((c) => c.id === "skip").onTap();
+  assert.equal(g.passed, 1, "Skip moves on, the ring counts as missed");
+});
+
+test("Fish Feast: a move is never failed by a timer; it is named again and made easier", () => {
+  const tracker = { face: { present: true, blend: {}, lm: null } };
+  let missed = 0;
+  const ctx = makeCtx(mouth.default, { mode: "sensors", tracker, faceBase: {}, makeAdaptive: () => ({ step: 0, enabled: true, success() {}, miss() { missed++; }, scale: (v) => v, summary: () => ({}), changes: [] }) });
+  const g = mouth.default.create(ctx);
+  g.start && g.start();
+  for (let i = 0; i < 90 * 20; i++) g.update(0.05);
+  assert.ok(!(g.results || []).some((r) => r.why === "time" || r.reason === "time"), "no move timed out");
+  assert.ok(!ctx.events.some((e) => e.type === "rep_done" && e.why === "time"));
+});

@@ -10,7 +10,8 @@ import { Tracer, OneEuro, scoreTrace } from "./trace.js";
 import { SparkTrail, starCursor, rays, sparkle, spring } from "./scene.js";
 
 export const BOX_H = 470;
-const LIMIT_SEC = 40;      // camera mode: seconds for one character before moving on
+const REMIND_SEC = 20;     // camera mode: no character is failed by a timer; after this long it is
+                           // shown again with more room, and only a grown-up's Skip moves on (6.6)
 const POP_SEC = 3.2;       // how long the picture stays up
 const LOST_SEC = 0.3;      // the camera may lose a hand for this long without the pen lifting
 const STUCK_SEC = 9;       // no progress for this long: a little more room for error, and a demo
@@ -71,14 +72,14 @@ export function createTraceGame(ctx, spec) {
   };
   const filterX = new OneEuro(), filterY = new OneEuro();
   const sparks = new SparkTrail({ reduced: ctx.reduced });
-  // Easier after 2 characters that ran out of time: 15% more room for error per step.
+  // Easier after 2 reminders or skips: 15% more room for error per step.
   // Harder after 4 quick, accurate characters: 10% less per step.
   g.adaptive = ctx.makeAdaptive({ upAfter: 4, downAfter: 2 });
   const item = () => items[Math.min(g.i, items.length - 1)];
   const box = () => boxFor(L);
 
   const startItem = () => {
-    g.itemT = 0; g.holdCount = 0; g.trail = []; g.stuckT = 0; g.helped = 0; g.lastReached = 0; g.pen = null;
+    g.itemT = 0; g.remindT = 0; g.reminders = 0; g.holdCount = 0; g.trail = []; g.stuckT = 0; g.helped = 0; g.lastReached = 0; g.pen = null;
     g.tolerance = g.adaptive.scale(L.tolerance, 0.15, 0.1);
     g.tracer = item().count ? null : new Tracer(item().ch, box(), { tolerance: g.tolerance });
     g.state = item().count ? "count" : "trace";
@@ -108,6 +109,19 @@ export function createTraceGame(ctx, spec) {
       ctx.sfx.soft();
       next();
     }
+  };
+
+  // Still working on the same character after a while: say so kindly, give more room, make the
+  // level a little easier, and keep waiting (a grown-up can Skip).
+  const remind = (dt) => {
+    g.remindT = (g.remindT || 0) + dt;
+    if (g.remindT < REMIND_SEC) return;
+    g.remindT = 0; g.reminders = (g.reminders || 0) + 1;
+    if (g.tracer && g.reminders <= 3) g.tracer.tolerance *= MORE_ROOM;
+    g.adaptive.miss(ctx.time);
+    g.hint = ctx.t("traceRemind"); g.hintT = 4;
+    ctx.sfx.soft();
+    ctx.event("item_reminder", { item: item().label || String(item().ch), reminder: g.reminders, tolerance_px: g.tracer ? Math.round(g.tracer.tolerance) : null });
   };
 
   const next = () => {
@@ -165,7 +179,7 @@ export function createTraceGame(ctx, spec) {
       if (sensors) {
         g.holdCount = up === it.count ? g.holdCount + dt : Math.max(0, g.holdCount - dt * 1.5);
         if (g.holdCount >= 1.2) finishItem(true);
-        else if (g.itemT > LIMIT_SEC) finishItem(false, "time");
+        else remind(dt);
       }
       return;
     }
@@ -199,7 +213,7 @@ export function createTraceGame(ctx, spec) {
       const k = Math.min(1, dt * 22);
       g.pen = g.pen ? { x: lerp(g.pen.x, tx, k), y: lerp(g.pen.y, ty, k) } : { x: tx, y: ty };
     }
-    if (sensors && g.itemT > LIMIT_SEC) finishItem(false, "time");
+    if (sensors) remind(dt);
   };
 
   const drawGlyph = (c) => {

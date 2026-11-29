@@ -1,0 +1,6 @@
+Transformers.js 3.7.6 (file: transformers.web.min.js), Copyright Hugging Face, licensed under the Apache License 2.0.
+Source: https://github.com/huggingface/transformers.js (npm package @huggingface/transformers@3.7.6)
+Change: its two imports of "onnxruntime-common" and "onnxruntime-web" point at ../onnxruntime/ort.wasm.min.mjs,
+so it shares the ONNX Runtime 1.22.0 already used by the voice detector (no second 21 MB engine).
+Used by js/kit/words.js to run Moonshine Tiny (models/moonshine-tiny-ONNX, MIT, Useful Sensors) on the device.
+Full licence text: https://www.apache.org/licenses/LICENSE-2.0

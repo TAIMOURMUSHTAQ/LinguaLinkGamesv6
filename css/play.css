@@ -520,3 +520,97 @@ dialog::backdrop { background: rgba(11,13,38,.6); backdrop-filter: blur(3px); }
 @keyframes btnShine { 60%, 100% { transform: translateX(120%); } }
 .reduce-motion .home, .reduce-motion .tile .go, .reduce-motion .tile .dots b.got, .reduce-motion .btn-primary::after, .reduce-motion .btn-sun::after { animation: none !important; }
 @media (prefers-reduced-motion: reduce) { .home, .tile .go, .tile .dots b.got, .btn-primary::after, .btn-sun::after { animation: none !important; } }
+
+/* 6.5.1: the level card always fits. A card taller than the screen starts at the top (safe centring)
+   instead of being cut off above; the badge has room above the level line; on wide but short screens
+   (laptops, a zoomed browser) the card is more compact, the ways to play sit in one row, and Start
+   stays pinned at the bottom while the card scrolls. */
+.overlay { place-items: center; place-items: safe center; }
+.ov-intro { padding-top: 46px; margin-top: 28px; }
+.ov-variants { grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); }
+@media (min-width: 900px) {
+  .ov-intro .ov-actions { position: sticky; bottom: 0; background: var(--surface); padding: 10px 0 4px; z-index: 2; }
+}
+@media (min-width: 900px) and (max-height: 900px) {
+  .ov-intro { padding-top: 44px; gap: 8px; }
+  .ov-intro h2 { font-size: 28px; }
+  .ov-intro .ov-goal { font-size: 16px; }
+  .ov-intro .ov-col { gap: 8px; }
+  .ov-howto { padding: 10px 12px; }
+  .ov-howto ol { gap: 6px; }
+  .ov-howto li { font-size: 14px; }
+  .variant { padding: 8px; }
+  .variant .v-icon { font-size: 20px; }
+  .variant small { font-size: 11px; }
+}
+
+/* ---------- Level 0 (My Voice) and who is playing (6.6) ---------- */
+.node-zero .disc { background: radial-gradient(circle at 35% 30%, #fff, #b8a6ff 60%); box-shadow: 0 8px 0 #4b3cc4, 0 18px 40px -12px rgba(0,0,0,.6); }
+.node-zero .nstars { color: #fff; font-size: 18px; }
+.node-zero.due .disc { box-shadow: 0 8px 0 #4b3cc4, 0 0 0 5px var(--sun); }
+.map-who { flex: none; max-width: 40vw; overflow: hidden; text-overflow: ellipsis; }
+.map-who span:last-child { overflow: hidden; text-overflow: ellipsis; }
+.who-sheet { width: min(560px, calc(100% - 24px)); max-height: calc(100dvh - 24px); overflow: auto; }
+.who-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; margin: 14px 0 6px; }
+.who-player { display: grid; justify-items: center; gap: 2px; padding: 12px 8px; min-height: 104px; border: 0; border-radius: 20px; background: var(--paper); color: var(--ink); cursor: pointer; font: inherit; }
+.who-player.on { box-shadow: inset 0 0 0 3px #7c5cff; }
+.who-player .who-av { font-size: 38px; line-height: 1.1; }
+.who-player b { font-size: 16px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.who-player small { color: var(--muted); font-size: 12px; text-align: center; }
+.who-form h3 { font-size: 22px; margin: 14px 0 8px; }
+.who-avatars { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
+.who-avpick { aspect-ratio: 1; min-height: 44px; border: 0; border-radius: 14px; background: var(--paper); font-size: 26px; cursor: pointer; }
+.who-avpick[aria-pressed="true"] { box-shadow: inset 0 0 0 3px #7c5cff; background: color-mix(in srgb, #7c5cff 18%, var(--surface)); }
+.who-row { display: flex; gap: 8px; margin-top: 10px; }
+.who-row input { flex: 1; min-width: 0; min-height: 46px; border-radius: 999px; border: 2px solid color-mix(in srgb, var(--ink) 18%, transparent); padding: 0 16px; font: inherit; font-size: 16px; background: var(--surface); color: var(--ink); }
+.vp-card { background: var(--paper); border-radius: 20px; padding: 14px 16px; margin: 10px 0 16px; }
+.vp-card h4 { margin: 0 0 4px; font-size: 18px; }
+.vp-facts { list-style: none; padding: 0; margin: 10px 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; }
+.vp-facts li { display: grid; gap: 2px; background: var(--surface); border-radius: 14px; padding: 8px 12px; }
+.vp-facts span { color: var(--muted); font-size: 13px; }
+.vp-due { margin: 6px 0 10px; font-weight: 600; }
+.vp-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+@media (max-width: 480px) { .who-avatars { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+
+/* ---------- 6.6 phones: every game gets the same big picture ---------- */
+/* The tip to turn the phone never covers a card (level card, loading, results): only during play. */
+.game-view:has(.overlay:not([hidden])) .rotate { display: none !important; }
+/* Phone held sideways (short and wide): a slim top bar, and the game's buttons in a column beside the
+   picture instead of a row under it, so a game with buttons (Hold, Skip) has as big a picture as one
+   without. */
+@media (orientation: landscape) and (max-height: 540px) {
+  .game-view { grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto minmax(0, 1fr); }
+  .game-view > .hud { grid-column: 1 / -1; padding-top: 4px; padding-bottom: 4px; gap: 8px; }
+  .game-view > .stage { grid-column: 1; grid-row: 2; padding: 0 0 6px max(8px, env(safe-area-inset-left, 0px)); }
+  .game-view > .controls { grid-column: 2; grid-row: 2; flex-direction: column; flex-wrap: nowrap; justify-content: center; align-items: stretch;
+    gap: 8px; padding: 0 max(8px, env(safe-area-inset-right, 0px)) 8px 8px; width: clamp(108px, 18vw, 168px); overflow-y: auto; }
+  .game-view > .controls .ctl { min-width: 0; width: 100%; padding: 10px 8px; font-size: 15px; border-radius: 16px; }
+  .game-view > .controls .ctl-hold { flex: 1 1 auto; min-height: 96px; max-height: 220px; font-size: 17px; }
+  .hud-btn { width: 36px; height: 36px; font-size: 14px; }
+  .hud-title { flex-direction: row; align-items: baseline; gap: 8px; }
+  .hud-title strong { font-size: 17px; white-space: nowrap; }
+  .hud-title span { font-size: 12px; }
+  .hud-stats { font-size: 14px; flex-wrap: nowrap; }
+  .stage > canvas#stageCanvas { border-radius: 12px; }
+  .cam { width: 104px; height: 78px; top: 6px; }
+  /* the level card uses the width: two columns, smaller text, Start pinned at the bottom */
+  .overlay { padding: 8px; }
+  .ov-card { padding: 16px 18px 14px; border-radius: 20px; gap: 8px; }
+  .ov-intro { width: min(1000px, 100%); padding-top: 34px; margin-top: 22px; }
+  .ov-intro .ov-cols { grid-template-columns: 1.1fr 1fr; align-items: start; text-align: start; gap: 14px; }
+  .ov-intro h2, .ov-card h2 { font-size: 24px; }
+  .ov-intro .ov-goal { font-size: 15px; }
+  .ov-intro .ov-col { gap: 8px; }
+  .ov-howto { padding: 8px 10px; }
+  .ov-howto li { font-size: 13px; }
+  .ov-meta li { font-size: 13px; }
+  .variant { padding: 6px; } .variant .v-icon { font-size: 18px; } .variant small { font-size: 11px; }
+  .ov-note { font-size: 12px; }
+  .ov-badge { width: 52px; height: 52px; top: -26px; font-size: 24px; }
+  .ov-intro .ov-actions { position: sticky; bottom: -14px; margin: 4px -18px -14px; padding: 8px 18px 10px; background: var(--surface); border-radius: 0 0 20px 20px; justify-content: center; }
+  .ov-actions .btn { padding: 9px 18px; font-size: 15px; }
+  .ov-actions .btn-big { padding: 10px 24px; font-size: 17px; }
+  .ov-result .stars { transform: scale(.75); margin: -10px 0; }
+  .map-stage { height: calc(100dvh - 86px); min-height: 0; }
+  .map-top { padding-top: 6px; padding-bottom: 6px; }
+}

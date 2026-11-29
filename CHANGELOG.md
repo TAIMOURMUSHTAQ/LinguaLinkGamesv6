@@ -1,5 +1,96 @@
 # Changelog
 
+## 6.6.0 (2026-11-28)
+
+### No game moves on by itself
+Reported: in Sky Glide the instruction sometimes came after the word had already passed, and if the
+child said nothing the game carried on by itself. Every game was checked for the same problem.
+- **Rule:** a round, ring, move, pose, picture, word or character never ends on a timer. The game waits,
+  says the instruction again every few seconds, makes the task a little easier, and only a grown-up's
+  **Skip** moves on (recorded as skipped).
+- **Sky Glide:** each ring's sound is said when the ring appears, not when it arrives. In *Keep flying*
+  the bird now hovers in front of a ring until the child makes its sound (or Skip); *Stop and say*
+  never times out. Both ways to play are kept.
+- **Sky Glide:** a sound must be heard for 0.12 s before it moves the bird, so a one-frame misreading
+  never nudges it off its height.
+- **Balloon Breeze** (no round time limit), **Fish Feast**, **Body Moves** and **Voice Painter** remind
+  instead of failing; **Air Letters** and **Finger Count** no longer fail a character after 40 s: every
+  20 s it is shown again with more room for error.
+
+### Word Garden says right or try again (English)
+Reported: Word Garden only listened and moved on, without saying whether the word was right.
+- English words are now checked **on the device** by **Moonshine Tiny** (MIT, about 31 MB, served from
+  our own server, no API key, audio never leaves the device), run by Transformers.js on ONNX Runtime
+  Web. The word is taken from the voice detector's last seconds of audio (from just before listening
+  began) and judged with the existing sound-alike rules: the flower blooms or the game says try again.
+  An unclear try is listened to again once before it counts.
+- If the checker finishes loading while a word is being said, that word is listened to again with the
+  checker (before, it could wait on the grown-up check).
+- Urdu words keep the grown-up check (Moonshine is English only). Without the model the existing checks
+  are used. Voice-only mode no longer continues by itself: it waits for the grown-up.
+- The server sends `.onnx` files uncompressed (the first load went from 156 s to 27 s locally).
+
+### Level 0: My Voice
+A short warm-up (about two minutes) before Level 1 of every voice game (Balloon Breeze, Sky Glide,
+Voice Painter, Word Garden). The child makes each sound once while a face shows the mouth shape: A, E,
+I, O and U held, a hum (M), a hiss (S), a low and a high voice, and one long "aaa".
+- **Kept:** only numbers measured from the sounds, on the device: the child's own fingerprint of each
+  vowel, their two main resonances per vowel, their hum limit, their low, middle and high note, and
+  their longest steady "aaa". **No audio.** The fingerprints are never sent in results.
+- **Used:** Balloon Breeze and Sky Glide judge each sound against this child's own version of it from
+  the first round (no learning rounds); Voice Painter starts on the child's own middle note with a range
+  that fits their voice (never bigger than the level's). Vowels learnt later in play are added to the
+  profile; Level 0's own are never replaced.
+- **Once for all:** done from any voice game, it completes Level 0 for all of them; Level 1 opens after
+  it. A grown-up can skip one sound or all of Level 0. Nothing moves on by itself.
+- **Whose voice:** inside LinguaLink360 the patient reference picks the profile automatically (stored
+  only as a short one-way code). On its own, the device asks **Who is playing?**: a nickname and an
+  animal, never a real name; or one shared profile for the device.
+- **Refresh:** redo any time (map, or Grown-ups > Progress, which also shows the profile and can forget
+  it). Suggested again after 4 weeks, or after 5 skipped rounds or rings in a row.
+- Touch mode does not show Level 0. A LinguaLink360 page can turn it off with `voiceStart: false`.
+
+### Phones and tablets
+Every game was checked on a phone (portrait and landscape), a small phone and a tablet
+(`tests/e2e/out/mobile-audit.mjs`, screenshots of every game, the level card and Level 0).
+- **Phone held sideways:** the game's buttons sit in a column beside the picture and the top bar is
+  slim, so a game with buttons has as big a picture as one without (before: 397 to 586 px wide on an
+  844 px screen, depending on the game). The level card uses two columns there.
+- The "turn your phone sideways" tip no longer covers the level card or results.
+
+### Tests
+- Unit 109/109 (new `tests/v66.test.mjs`: Level 0 profile, players, refresh, the games using the
+  profile, a whole Level 0 run, waiting and Skip, trace games without a timer). Browser voice test
+  33/33. Word Garden on-device check: "sun" blooms, "fun" is a try-again.
+
+## 6.5.1 (2026-11-25)
+
+### Balloon Breeze: a clearly wrong vowel never counts
+Reported: holding “ooo” in the E round still filled the balloon. Two causes: level 1 fills slowly for
+any voice (6.5), and the E round comes before O, so with O not yet learnt the game had nothing to
+compare “ooo” with and could even learn it as the child’s E.
+- **Reference fingerprints** (`vowelprint.js`): a typical A, E, I, O, U and hum for a man, a woman and a
+  child, made from lifelike synthetic voices (`tests/e2e/out/gen-ref.mjs`). Before any vowel is learnt,
+  a sound whose nearest reference is clearly another vowel (under 0.7 of the target’s distance; O and U
+  not held against each other) is caught. In tests on fresh voices: “ooo” when E is asked blocked 100%,
+  a real E never blocked; a real A blocked 1%, a real O 11% of single frames.
+- A clearly different vowel now gives **no credit on any level** and is **never learnt**; the game says
+  which vowel it heard. Only sounds the test is unsure of get the slower fill on levels 1 to 3.
+- **Graded match** (`mic.similarity`): how close the sound is to the vowel asked for, 0 to 1 (the
+  child’s own fingerprint once learnt, the references before). The balloon fills faster the closer the
+  sound is. Each level sets how close it must be: 0.2, 0.3, 0.45, 0.6 and 0.7 from level 1 to 5, so
+  the last levels accept a close match, not only an exact one. A clearly different vowel stays at 0.
+- **Sky Glide:** a child’s “eee” with a weak upper resonance was taken for a hum “mmm” and flew the bird
+  down; a sound whose fingerprint is clearly a vowel is no longer a hum.
+- Tests: unit 96/96 (new: reference fingerprints); browser voice test adds the reported case.
+
+### Level card fits every screen
+- Reported on a laptop with a zoomed browser: the level number covered “Level 1 of 5” and Start was
+  below the fold. A card taller than the screen now starts at the top (safe centring) instead of being
+  cut off above; the badge has room; on wide but short screens the card is more compact and the ways
+  to play sit in one row; Start stays pinned at the bottom while the card scrolls. Checked at 1490×800,
+  1280×720, 1024×600 and a 390×844 phone.
+
 ## 6.5.0 (2026-11-25)
 
 ### Voice games answer the child again

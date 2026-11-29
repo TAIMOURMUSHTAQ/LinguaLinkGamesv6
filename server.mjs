@@ -23,7 +23,8 @@ const COMPRESS = new Set([".html", ".js", ".mjs", ".css", ".json", ".webmanifest
 // The camera engine and models are big. The engine shrinks to a quarter when compressed (11 MB to
 // about 3 MB) and the models by about a quarter, so they are compressed once, kept in memory and
 // sent compressed: the first camera game starts much sooner, above all on a phone or a slow line.
-const BIG_COMPRESS = new Set([".wasm", ".task", ".onnx"]);
+// .onnx models (8-bit weights) barely compress and are large: they are sent as they are.
+const BIG_COMPRESS = new Set([".wasm", ".task"]);
 const packed = new Map();   // "file|etag|enc" -> Promise<Buffer>
 const brAsync = promisify(brotliCompress), gzAsync = promisify(gzip);
 function packedBody(file, etag, enc) {

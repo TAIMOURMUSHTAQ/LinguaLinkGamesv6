@@ -131,3 +131,34 @@ export function meanPrint(list) {
   for (const p of ok) for (let j = 0; j < N_CEP; j++) out[j] += p[j] / ok.length;
   return out;
 }
+
+// Reference fingerprints: a typical A, E, I, O, U and hum for a man, a woman and a child, made from
+// lifelike synthetic voices through room noise, echo and a cheap microphone (tests/e2e/out/gen-ref.mjs).
+// They let the game tell, before it has learnt the child's own vowels, that a sound is clearly another
+// vowel: an "ooo" said when E is asked is never counted or learnt as E. In tests on fresh voices the
+// nearest reference was right for 94% of single frames.
+export const REFERENCE_PRINTS = {
+  man: { aah: [4.331, 2.825, -0.409, -2.531, -2.762, -1.715, -0.294, 0.016, -0.604, -0.791, -0.313, -0.361], ehh: [4.52, -0.449, -0.902, 2.211, 0.9, -1.285, -1.147, -1.433, -1.136, -0.452, 0.32, 0.097], eee: [3.282, -1.001, 3.26, 4.199, 0.494, -0.394, -1.393, -1.358, 0.429, -0.241, -0.502, -0.395], ooo: [3.907, 4.024, 2.088, -0.524, -2.024, -1.943, -0.928, -0.264, -0.19, -0.177, 0.217, -0.279], uuu: [3.74, 3.946, 2.412, 0.266, -1.08, -1.23, -0.477, 0.045, 0.012, -0.146, 0.045, -0.182], mmm: [3.233, 3.853, 3.116, 1.588, 0.295, -0.464, -0.535, -0.449, -0.346, -0.29, -0.163, -0.007] },
+  woman: { aah: [3.999, 2.183, -1.639, -3.976, -3.302, -1.208, -0.011, -0.355, -0.696, -0.476, -0.28, 0.088], ehh: [3.725, -1.239, 0.881, 2.121, -1.631, -2.464, -2.202, -1.59, 0.261, 0.083, -0.243, -0.233], eee: [2.206, -1.414, 6.384, 2.176, -1.551, -0.975, -0.581, 0.195, -0.296, -0.637, 0.195, 0.284], ooo: [4.222, 3.485, 0.482, -2.384, -3.03, -1.66, -0.1, 0.126, -0.278, -0.378, -0.281, -0.584], uuu: [4.2, 3.715, 1.179, -1.373, -2.177, -1.1, 0.258, 0.372, -0.101, -0.241, -0.182, -0.537], mmm: [3.544, 3.647, 2.142, 0.41, -0.21, 0.079, 0.446, 0.188, -0.285, -0.435, -0.175, -0.322] },
+  child: { aah: [3.996, 0.828, -3.346, -4.714, -2.511, 0.173, 0.153, -0.715, -0.33, -0.199, 0.327, 0.62], ehh: [3.228, -2.247, 2.315, 0.381, -1.62, -1.708, -2.27, -0.266, 0.395, -0.554, -0.254, -0.035], eee: [0.899, 0.47, 6.905, -1.347, -0.747, -0.331, 0.077, -0.382, -0.96, 0.45, -0.133, -0.24], ooo: [4.102, 3.187, 0.089, -2.48, -2.57, -1.129, -0.15, -0.309, -0.578, -0.543, -0.434, -0.318], uuu: [4.678, 2.893, -0.858, -2.963, -1.59, 0.7, 0.936, -0.038, -0.317, -0.355, -0.572, 0.053], mmm: [3.172, 3.609, 2.709, 1.256, 0.235, -0.253, -0.404, -0.598, -0.653, -0.476, -0.14, -0.169] },
+};
+const REF_VOWELS = ["aah", "ehh", "eee", "ooo", "uuu", "mmm"];
+const rms = (a, b) => { let s = 0; for (let j = 0; j < N_CEP; j++) s += (a[j] - b[j]) ** 2; return Math.sqrt(s / N_CEP); };
+
+// Distance from a fingerprint to each vowel's closest reference (any voice type).
+export function referenceDistances(print) {
+  const d = {};
+  for (const v of REF_VOWELS) d[v] = Math.min(...Object.values(REFERENCE_PRINTS).map((t) => rms(print, t[v])));
+  return d;
+}
+
+// Is this clearly another vowel than the target? The nearest reference is another vowel, at under
+// `ratio` of the target's distance. O and U are not held against each other (they are close).
+export const REF_RATIO = 0.7;
+export function clearlyOtherByReference(print, target, ratio = REF_RATIO) {
+  if (!print) return null;
+  const d = referenceDistances(print);
+  let best = null; for (const v of REF_VOWELS) if (!best || d[v] < d[best]) best = v;
+  const near = { ooo: "uuu", uuu: "ooo" }[target];
+  return best !== target && best !== near && d[best] < ratio * d[target] ? best : null;
+}

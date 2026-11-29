@@ -54,6 +54,8 @@ export const MOVES = {
 
 // The moves of each level, by way of playing. Each level keeps the last one's moves and adds new ones.
 const grow = (steps) => steps.reduce((acc, add) => [...acc, [...(acc[acc.length - 1] || []), ...add]], []);
+const REMIND_SEC = 10;  // a move not being done: it is named again after this long (no move ends by itself)
+
 export const POOLS = {
   small: grow([["open", "smile", "kiss", "tongueOut", "puff"], ["oh", "tongueInOut", "side", "tongueUp"], ["tongueLeft", "tongueRight", "lipsIn"], ["tongueSides"], []]),
   big: grow([["wide", "headLeft", "headRight", "browsUp", "nodYes"], ["chew"], ["shakeNo"], ["jaw"], []]),
@@ -716,7 +718,13 @@ const def = {
           if (g.holdT > 5 && bite > g.biteAt && g.hold < g.holdT) { g.biteAt = bite; g.bites++; ctx.sfx.chime(bite + 1); ctx.fx.burst(300, 410, { n: 10, speed: 140, colors: ["#fff", "#ffd166", MOVES[move].color] }); ctx.fx.text(`${bite * 5}s ⭐`, 300, 330, "#fff"); }
           if (g.hold >= g.holdT) finishRep(true);
         }
-        if (g.state === "cue" && ctx.mode !== "touch" && g.stateT > g.limitT) finishRep(false, "time");
+        // no time limit: a move waits for the child. While they are not doing it, the move is named again
+        // every REMIND_SEC and made a little easier (counted as a miss for the adaptive difficulty); a
+        // grown-up can Skip.
+        if (g.state === "cue" && ctx.mode !== "touch") {
+          g.remindT = g.active || g.hold > 0 ? 0 : (g.remindT || 0) + dt;
+          if (g.remindT > REMIND_SEC && !(ctx.mic && ctx.mic.selfSound)) { g.remindT = 0; ctx.event("move_reminder", { move }); g.adaptive.miss(ctx.time); retune(); ctx.say(MOVES[move].key); }
+        }
       } else if (g.stateT > (g.state === "eat" ? 1.7 : 1.3)) {
         g.i++;
         if (g.i >= seq.length) { g.done = true; return; }

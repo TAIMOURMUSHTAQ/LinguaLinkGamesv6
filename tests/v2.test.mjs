@@ -168,13 +168,14 @@ test("Word Garden automatic check: right words pass, wrong words and sound swaps
   assert.ok(!judgeTranscript("budder", "butter", ["butter"], near("bu[tt]er")).ok, "not in the middle either");
 });
 
-test("Word Garden moves on by itself: auto check, retries, and voice-only fallback", async () => {
+test("Word Garden voice-only fallback waits for the grown-up (it never moves on by itself)", async () => {
   const garden = (await import("../js/games/garden.js")).default;
   const results = [];
+  let controls = [];
   const makeCtx = (mic) => ({
     W: 1280, H: 720, level: garden.levels[0], levelIndex: 0, mode: "sensors", mic, time: 0, anim: 0,
     config: { gardenSound: "s" }, t: (k) => k, sfx: new Proxy({}, { get: () => () => {} }),
-    fx: { burst() {}, text() {} }, praise() {}, event: (type, d) => results.push({ type, ...d }), setControls() {},
+    fx: { burst() {}, text() {} }, praise() {}, event: (type, d) => results.push({ type, ...d }), setControls: (l) => (controls = l),
     makeAdaptive: () => ({ step: 0, success() {}, miss() {}, enabled: false, summary: () => ({}) }),
   });
   // No speech recogniser in Node: the game falls back to voice checking.
@@ -187,12 +188,16 @@ test("Word Garden moves on by itself: auto check, retries, and voice-only fallba
   run(0.6, true);   // the child says the word
   run(1, false);    // stops: the game waits for an adult
   assert.equal(g.state, "check");
-  run(4, false);    // nobody tapped: it moves on by itself
+  run(10, false);   // nobody tapped: it keeps waiting
+  assert.equal(g.state, "check");
+  assert.equal(g.results.length, 0, "no word is recorded by itself");
+  await new Promise((r) => setTimeout(r, 10));        // the check buttons appear once recording has stopped
+  controls.find((c) => c.id === "clear").onTap();   // the grown-up decides
   assert.equal(g.results.length, 1);
-  assert.equal(g.results[0].result, "said");
-  assert.equal(g.results[0].judged_by, "voice");
-  assert.equal(g.state, "listen");
-  run(10.5, false); // silence: the game models the word once
+  assert.equal(g.results[0].result, "clear");
+  assert.equal(g.results[0].judged_by, "adult");
+  run(3, false);
+  run(10.5, false); // silence on the next word: the game models the word once
   assert.ok(results.some((e) => e.type === "model_played" && e.auto));
   g.destroy();
 });

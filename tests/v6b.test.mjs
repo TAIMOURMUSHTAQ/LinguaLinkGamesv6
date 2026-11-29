@@ -358,3 +358,21 @@ test("Voice detector: on at once, rides over short dips, off after a quarter sec
   for (let i = 0; i < Math.ceil(VAD_HANG / 0.032) + 1; i++) s = vadStep(s, 0.05, 0.032);
   assert.equal(s.speaking, false, "sustained quiet switches it off");
 });
+
+test("Reference fingerprints: an \"ooo\" said when E is asked is caught as O before any vowel is learnt", async () => {
+  const { Mic } = await import("../js/kit/mic.js");
+  const { REFERENCE_PRINTS, clearlyOtherByReference } = await import("../js/kit/vowelprint.js");
+  for (const type of ["man", "woman", "child"]) {
+    const R = REFERENCE_PRINTS[type];
+    assert.equal(clearlyOtherByReference(R.ooo, "ehh"), "ooo", `${type}: O is not E`);
+    assert.equal(clearlyOtherByReference(R.ehh, "ehh"), null, `${type}: E is E`);
+    assert.equal(clearlyOtherByReference(R.aah, "ehh"), "aah", `${type}: A is not E`);
+    assert.equal(clearlyOtherByReference(R.uuu, "ooo"), null, `${type}: U is not held against O (too close)`);
+  }
+  const m = new Mic({ vowels: true });
+  m.print = Float64Array.from(REFERENCE_PRINTS.man.ooo);
+  assert.equal(m.clearlyOtherThan("ehh"), true);
+  assert.equal(m.otherVowel, "ooo", "the game can say it heard O");
+  m.print = Float64Array.from(REFERENCE_PRINTS.man.ehh);
+  assert.equal(m.clearlyOtherThan("ehh"), false);
+});

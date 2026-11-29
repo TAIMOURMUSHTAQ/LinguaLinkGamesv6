@@ -26,6 +26,7 @@ const DEFAULTS = {
   adaptive: true,          // automatic difficulty inside a level
   wholeHand: false,        // hand games: the whole hand points and draws, no single finger needed
   unlockAll: false,        // grown-up: open every level
+  voiceStart: true,        // Level 0 (My Voice) comes before Level 1 of the voice games; false skips it
   reducedMotion: null,     // null = follow the device setting
   // Integration (filled by Laravel when embedded)
   assignmentId: null,

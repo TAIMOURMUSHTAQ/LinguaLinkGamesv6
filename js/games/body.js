@@ -167,7 +167,12 @@ const def = {
       if (g.inPose) { g.offT = 0; g.hold += dt; }
       else { g.offT += dt; if (g.offT > GRACE) g.hold = Math.max(0, g.hold - dt * 0.6); }
       if (g.hold >= g.holdT) finishRep(true);
-      else if (g.stateT > g.limitT) finishRep(false, "time");
+      // no time limit: a pose waits for the child, named again every 10 s while they are not in it, and
+      // made a little easier (a miss for the adaptive difficulty); a grown-up can Skip
+      else {
+        g.remindT = g.inPose || g.hold > 0 ? 0 : (g.remindT || 0) + dt;
+        if (g.remindT > 10) { g.remindT = 0; ctx.event("pose_reminder", { move }); g.adaptive.miss(ctx.time); retune(); ctx.say(MOVES[move].key); }
+      }
     };
 
     g.draw = (c) => {

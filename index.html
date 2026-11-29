@@ -60,6 +60,7 @@
       <button id="mapBack" class="round-btn" type="button" aria-label="Back"><span aria-hidden="true">←</span></button>
       <div class="map-title"><h1 id="mapTitle"></h1><p id="mapSub"></p></div>
       <span id="mapPrep" class="pill prep-pill" hidden></span>
+      <button id="mapWho" class="pill pill-btn map-who" type="button" hidden></button>
       <button class="pill pill-btn music-toggle map-music" type="button" aria-pressed="true"><span class="music-icon" aria-hidden="true">🎵</span> <span class="music-label" data-i18n="musicOn">Music on</span></button>
     </header>
     <div class="map-stage" id="mapStage">
@@ -98,6 +99,18 @@
     <p id="stCount" class="sheet-sub"></p>
     <div id="stGrid" class="st-grid"></div>
     <p class="sheet-hint" data-i18n="stickerHint">Finish a level with 2 or more stars to win its sticker.</p>
+  </dialog>
+
+  <!-- WHO IS PLAYING: a nickname and an animal (never a real name); each player has their own voice profile -->
+  <dialog id="who" class="sheet who-sheet" aria-labelledby="whoTitle">
+    <div class="sheet-head"><h2 id="whoTitle">Who is playing?</h2><button class="round-btn light" type="button" data-close aria-label="Close">✕</button></div>
+    <div id="whoList" class="who-list"></div>
+    <form id="whoForm" class="who-form">
+      <h3 id="whoNew">New player</h3>
+      <div id="whoAvatars" class="who-avatars"></div>
+      <div class="who-row"><input id="whoNick" maxlength="14" autocomplete="off" spellcheck="false"><button id="whoAdd" class="btn btn-primary" type="submit">Add</button></div>
+      <p id="whoHint" class="sheet-hint"></p>
+    </form>
   </dialog>
 
   <!-- GROWN-UPS: sessions, reports, progress, any level, settings -->

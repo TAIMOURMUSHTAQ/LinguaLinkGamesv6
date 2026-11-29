@@ -85,7 +85,7 @@ const wavPath = writeWav("voice-test.wav", parts);
 
 // Play one level through the real game, with a recording as the only input. Quiet room comes first
 // so the game can measure the room's noise.
-async function playWith(name, sound, game, level, seconds, sample) {
+async function playWith(name, sound, game, level, seconds, sample, onSample = null) {
   const file = writeWav(name, [noise(6, 0.0006), ...Array.from({ length: 6 }, () => sound())]);
   const pg = await launch({ profile: join(OUT, "profile-" + name), extraArgs: [`--use-file-for-fake-audio-capture=${file}`] });
   await pg.init();
@@ -102,6 +102,7 @@ async function playWith(name, sound, game, level, seconds, sample) {
     const st = await pg.eval(`(()=>{const r=window.LinguaLinkPlay.runner(); return r && r.state==='play' ? ${sample} : null})()`);
     if (!st) break;
     out.push({ t: (Date.now() - t0) / 1000, ...st });
+    if (onSample) await onSample(out[out.length - 1], pg, out);
     await sleep(150);
   }
   const errors = pg.errors(before);
@@ -179,23 +180,30 @@ try {
   const halfAt = (rows) => { const r0 = rows[0], h = rows.find((r) => r.p >= 0.5); return r0 && h ? h.t - r0.t : Infinity; };
   const aahRows = onlyA.out.filter((s) => s.sound === "aah" && s.ready <= 0);
   const eRows = eeeRows.filter((s) => s.ready <= 0);
-  check("Balloon Breeze level 1: a held aaa fills the E round more slowly than the A round", aahRows.length > 5 && eRows.length > 5 && halfAt(eRows) >= 1.3 * halfAt(aahRows), `half full after ${halfAt(aahRows).toFixed(1)} s (A round) and ${halfAt(eRows).toFixed(1)} s (E round)`);
+  // 6.5.1: a sound that is clearly another vowel never counts, even on level 1 (only unclear sounds fill slowly)
+  check("Balloon Breeze level 1: a held aaa (clearly A) does not fill the E round", aahRows.length > 5 && eRows.length > 10 && eRows.every((s) => s.p === 0), `A round half full after ${halfAt(aahRows).toFixed(1)} s; E round highest ${Math.max(0, ...eRows.map((s) => s.p))}`);
   check("Balloon Breeze level 1: in the E round the game says it heard A", eRows.some((s) => s.heardAs === "aah"), `heard as ${[...new Set(eRows.map((s) => s.heardAs))].join(",")}`);
+  // the reported case: holding "ooo" when E is asked must not fill the balloon, even on level 1
+  // 6.6: a round never ends by itself; the grown-up taps Skip on the A round (after 4 s of ooo) to reach E
+  const skipA = async (st, pg, out) => { const a0 = out.find((x) => x.sound === "aah" && x.ready <= 0); if (st.sound === "aah" && st.ready <= 0 && a0 && st.t - a0.t > 4 && !out.skipped) { out.skipped = true; await pg.click("#ctl-skip"); } };
+  const onlyO = await playWith("only-ooo.wav", () => vowel(...VOICE.ooo, 8, 0.25), "breeze", 0, 50, BZ, skipA);
+  const oInE = onlyO.out.filter((s) => s.sound === "ehh" && s.ready <= 0);
+  check("Balloon Breeze level 1: a held ooo does not fill the E round", oInE.length > 10 && oInE.every((s) => s.p === 0), `ehh samples ${oInE.length}, highest ${Math.max(0, ...oInE.map((s) => s.p))}, heard as ${[...new Set(oInE.map((s) => s.heardAs))].join(",")}`);
   const strictA = await playWith("only-aah-strict.wav", () => vowel(...VOICE.aah, 8, 0.25), "breeze", 3, 45, BZ);
   const oRows = strictA.out.filter((s) => s.sound === "ooo" && s.ready <= 0);   // level 4 (strict): A, then O
-  check("Balloon Breeze level 4 (strict): a held aaa does nothing in the O round", oRows.length > 10 && oRows.every((s) => s.p === 0), `ooo samples ${oRows.length}, highest ${Math.max(0, ...oRows.map((s) => s.p))}`);
+  check("Balloon Breeze level 4 (strict): a held aaa does nothing in the O round", oRows.length > 10 && oRows.every((s) => s.p === 0), `ooo samples ${oRows.length}, highest ${Math.max(0, ...oRows.map((s) => s.p))}; A round samples ${strictA.out.filter((s) => s.sound === "aah").length}, A highest ${Math.max(0, ...strictA.out.filter((s) => s.sound === "aah").map((s) => s.p)).toFixed(2)}, rounds done ${Math.max(0, ...strictA.out.map((s) => s.done || 0))}`);
   check("Balloon Breeze: no script errors while playing", noisy.errors.length + onlyA.errors.length + strictA.errors.length === 0, JSON.stringify([...noisy.errors, ...onlyA.errors, ...strictA.errors].slice(0, 2)));
 
   // ---------- Sky Glide, level 1, played by one sound only ----------
   // Each vowel has its own height: U 0.1, O 0.3, A 0.5, I 0.7, E 0.9. The voice check comes first, and
   // with one sound only it does not learn that sound as all five (the built-in sounds are used).
-  const GL = "{ h: r.game.birdH, phase: r.game.phase, heard: r.game.heard, hits: r.game.hits }";
+  const GL = "{ h: r.game.birdH, phase: r.game.phase, heard: r.game.heard, guess: r.game.guess, hits: r.game.hits, tpl: Object.keys((r.mic && r.mic.templates) || {}).join('') }";
   const playOf = (run) => run.out.filter((s) => s.phase === "play");
   const lastH = (run) => { const p = playOf(run); return p.length ? p[p.length - 1].h : null; };
   const band = (run) => { const p = playOf(run).map((s) => s.h); return p.length ? `${Math.min(...p).toFixed(2)}..${Math.max(...p).toFixed(2)}` : "none"; };
   const flyE = await playWith("fly-eee.wav", () => vowel(...VOICE.eee, 8, 0.25), "glide", 0, 45, GL);
   // v6.2: I "eee" is not a Sky Glide sound (mmm, O, A, E, sss): the bird glides on
-  check("Sky Glide: eee (not a Sky Glide sound) does not send the bird to a height", playOf(flyE).length > 5 && playOf(flyE).every((s) => Math.abs(s.h - 0.5) < 0.05), `heights ${band(flyE)}`);
+  check("Sky Glide: eee (not a Sky Glide sound) does not send the bird to a height", playOf(flyE).length > 5 && playOf(flyE).every((s) => Math.abs(s.h - 0.5) < 0.05), `heights ${band(flyE)}; heard ${[...new Set(playOf(flyE).map((s) => s.heard))].join(",")}; guess ${[...new Set(playOf(flyE).map((s) => s.guess))].join(",")}; learnt ${[...new Set(playOf(flyE).map((s) => s.tpl))].join("|")}`);
   const flyO = await playWith("fly-ooo.wav", () => vowel(...VOICE.ooo, 8, 0.25), "glide", 0, 45, GL);
   check("Sky Glide: ooo flies the bird to the O height", Math.abs(lastH(flyO) - 0.3) < 0.12, `height ${lastH(flyO)}`);
   const flyEh = await playWith("fly-ehh.wav", () => vowel(...VOICE.ehh, 8, 0.25), "glide", 0, 45, GL);

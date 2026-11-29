@@ -46,7 +46,20 @@ export function vadStep(state, prob, dt) {
 }
 
 export class Vad {
-  constructor() { this.ready = false; this.prob = 0; this.state = null; this.lastAt = 0; this.busy = false; this.pending = null; this.closed = false; }
+  constructor() {
+    this.ready = false; this.prob = 0; this.state = null; this.lastAt = 0; this.busy = false; this.pending = null; this.closed = false;
+    // the last 10 s of 16 kHz audio, so a word can be handed to the word recogniser from the moment
+    // listening began (kept in memory only, overwritten as it goes)
+    this.ring = new Float32Array(16000 * 10); this.written = 0;
+  }
+
+  // Position in the audio stream (in 16 kHz samples), and the audio from a position until now.
+  position() { return this.written; }
+  audioFrom(pos) {
+    const n = Math.max(0, Math.min(this.written - pos, this.ring.length)), out = new Float32Array(n), L = this.ring.length;
+    for (let i = 0; i < n; i++) out[i] = this.ring[(this.written - n + i) % L];
+    return out;
+  }
 
   get speaking() { return !!(this.ready && this.state && this.state.speaking && performance.now() - this.lastAt < 400); }
 
@@ -79,6 +92,8 @@ export class Vad {
 
   async _chunk(frame) {
     if (this.closed) return;
+    for (let i = 0; i < frame.length; i++) this.ring[(this.written + i) % this.ring.length] = frame[i];
+    this.written += frame.length;
     if (this.busy) { this.pending = frame; return; }   // keep only the newest chunk if we fall behind
     this.busy = true;
     try {

@@ -22,7 +22,7 @@ const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (ch) => ({ "&": "&amp;", "
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export class Runner {
-  constructor(els, def, { levelIndex = 0, config, onExit, onNavigate, onReport, canPlayLevel = () => true }) {
+  constructor(els, def, { levelIndex = 0, config, onExit, onNavigate, onReport, canPlayLevel = () => true, next = null }) {
     this.els = els;
     this.def = def;
     this.levelIndex = levelIndex;
@@ -32,6 +32,8 @@ export class Runner {
     this.onNavigate = onNavigate;
     this.onReport = onReport;
     this.canPlayLevel = canPlayLevel;
+    // Level 0 (My Voice) goes on to the level of the game it was started from: {id, levelIndex}
+    this.nextTarget = next;
     this.state = "intro";       // intro | loading | calibrate | countdown | play | done | closed
     this.closed = false;
     this.paused = false;
@@ -144,8 +146,9 @@ export class Runner {
   // ---------- flow ----------
   begin() {
     const def = this.def, li = this.levelIndex;
+    const shown = li + (def.levelBase ?? 1);          // Level 0 (My Voice) has levelBase 0
     this.els.title.textContent = gameText(def, "title");
-    this.els.levelLabel.textContent = `${t("level")} ${li + 1} · ${levelText(def, li, "name")}`;
+    this.els.levelLabel.textContent = `${t("level")} ${shown} · ${levelText(def, li, "name")}`;
     this.els.progress.textContent = "";
     this.els.timer.textContent = "";
     this.els.controls.innerHTML = "";
@@ -162,8 +165,8 @@ export class Runner {
     const howTo = steps.length ? `<div class="ov-howto"><h3>${esc(t("howToPlay"))}</h3><ol>${steps.map(([icon, text]) => `<li><span class="h-icon" aria-hidden="true">${icon}</span><span>${esc(text)}</span></li>`).join("")}</ol></div>` : "";
     this._overlay(`
       <div class="ov-card ov-intro" style="--game:${def.color}">
-        <div class="ov-badge" aria-hidden="true">${li + 1}</div>
-        <p class="ov-eyebrow">${esc(t("levelOf", { n: li + 1, m: def.levels.length }))}</p>
+        <div class="ov-badge" aria-hidden="true">${shown}</div>
+        <p class="ov-eyebrow">${esc(def.levelBase === 0 ? t("v0_eyebrow") : t("levelOf", { n: shown, m: def.levels.length }))}</p>
         <h2>${esc(levelText(def, li, "name"))}</h2>
         <div class="ov-cols">
           <div class="ov-col">
@@ -610,7 +613,7 @@ export class Runner {
     this.lastResult = result;
     this._stopSensors();
     // Record and send in the background; the result screen appears straight away.
-    const gained = recordResult(result);
+    const gained = this.def.noProgress ? {} : recordResult(result);
     this.delivery = emitResult(result, this.config, (d) => { this.delivery = d; this._showDelivery(); });
     if (result.stars >= 2) sfx.levelUp(); else sfx.soft();
     if (gained.newSticker) setTimeout(() => sfx.sticker(), 900);
@@ -622,7 +625,9 @@ export class Runner {
     say(result.stars === 3 ? t("greatJob") : result.stars >= 1 ? t("wellDone") : t("keepGoing"), lang());
 
     const head = result.stars === 3 ? t("greatJob") : result.stars >= 1 ? t("wellDone") : t("keepGoing");
-    const sug = { next: t("suggestNext"), stay: t("suggestStay"), easier: t("suggestEasier"), unfinished: t("suggestUnfinished") }[result.suggestion];
+    const sug = this.def.noProgress ? t(r.metrics && r.metrics.sounds_learnt ? "v0_saved" : "v0_notSaved")
+      : { next: t("suggestNext"), stay: t("suggestStay"), easier: t("suggestEasier"), unfinished: t("suggestUnfinished") }[result.suggestion];
+    const nextLabel = target ? t("v0_go") : t("nextLevel");
     // The child's result card shows stars, counts and whole seconds only: no points and no
     // percentages. The full numbers stay in the grown-ups' report and in the result sent to LinguaLink360.
     const plain = (v) => !/%/.test(String(v));
@@ -630,8 +635,9 @@ export class Runner {
     const lines = describe(result).filter(plain).slice(0, 4).map((s) => `<li>${esc(s)}</li>`).join("");
     const starHtml = [0, 1, 2].map((i) => `<span class="star ${i < starsFor(result.score) ? "on" : ""}" aria-hidden="true"></span>`).join("");
     const nextIndex = this.levelIndex + 1;
-    const hasNext = nextIndex < this.def.levels.length && this.canPlayLevel(this.def.id, nextIndex);
-    const nextFirst = hasNext && result.suggestion === "next";
+    const target = this.nextTarget;
+    const hasNext = target ? true : nextIndex < this.def.levels.length && this.canPlayLevel(this.def.id, nextIndex);
+    const nextFirst = hasNext && (!!target || result.suggestion === "next");
     const change = therapyChange(result, earlier);
     const trend = change && change.unit === " s" ? `<p class="ov-trend ${change.direction > 0 ? "better" : ""}"><b>${esc(t(change.label))}:</b> ${esc(change.now)}${change.before != null ? ` <span>(${esc(t("lastTime"))}: ${esc(change.before)}) ${change.direction > 0 ? "▲" : change.direction < 0 ? "▼" : ""}</span>` : ""}</p>` : "";
     const adTag = "";
@@ -650,9 +656,9 @@ export class Runner {
         <div class="ov-did"><h3>${esc(t("whatYouDid"))}</h3><ul>${lines}</ul></div>
         <p class="ov-suggest">${esc(sug)}</p>
         <div class="ov-actions">
-          ${nextFirst ? `<button class="btn btn-primary btn-big" data-act="next">${esc(t("nextLevel"))}</button>` : ""}
+          ${nextFirst ? `<button class="btn btn-primary btn-big" data-act="next">${esc(nextLabel)}</button>` : ""}
           <button class="btn ${nextFirst ? "btn-ghost" : "btn-primary btn-big"}" data-act="again">${esc(t("playAgain"))}</button>
-          ${hasNext && !nextFirst ? `<button class="btn btn-ghost" data-act="next">${esc(t("nextLevel"))}</button>` : ""}
+          ${hasNext && !nextFirst ? `<button class="btn btn-ghost" data-act="next">${esc(nextLabel)}</button>` : ""}
           <button class="btn btn-ghost" data-act="exit">${esc(t("backToMap"))}</button>
         </div>
         <p class="ov-delivery" data-role="delivery"></p>
@@ -660,7 +666,7 @@ export class Runner {
       </div>`);
     this._showDelivery();
     this._wire({
-      next: () => this.onNavigate(this.def.id, nextIndex),
+      next: () => (target ? this.onNavigate(target.id, target.levelIndex) : this.onNavigate(this.def.id, nextIndex)),
       again: () => this.onNavigate(this.def.id, this.levelIndex),
       exit: () => this.exit(),
       report: () => { const id = result.result_id; this.exit(); this.onReport && this.onReport(id); },

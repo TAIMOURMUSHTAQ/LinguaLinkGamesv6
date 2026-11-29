@@ -80,7 +80,7 @@ export function recordResult(result) {
   if (result.completed && result.stars >= 1) g.passed[li] = true;
   const key = `${result.game}:${result.level}`;
   let newSticker = null;
-  if (result.completed && result.stars >= 2 && !p.stickers.includes(key)) {
+  if (result.completed && result.stars >= 2 && STICKERS[result.game] && !p.stickers.includes(key)) {
     p.stickers.push(key);
     newSticker = STICKERS[result.game][li];
   }

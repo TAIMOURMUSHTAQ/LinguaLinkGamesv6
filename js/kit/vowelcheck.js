@@ -6,6 +6,7 @@
 import { W, H, label, ring, rr, clamp } from "./draw.js";
 import { makeVowelAnchors, learnHumLimit } from "./vowel.js";
 import { makeTemplate, templateGap, MIN_TEMPLATE_GAP } from "./vowelprint.js";
+import { getVoice, addTemplates } from "./voiceprofile.js";
 
 export const CHECK_ORDER = ["aah", "ehh", "ooo"];
 export const VOWEL_LETTER = { aah: "A", ehh: "E", eee: "I", ooo: "O", uuu: "U", mmm: "M", sss: "S" };
@@ -17,15 +18,25 @@ const REUSE_MS = 30 * 60 * 1000;
 let last = null;          // {anchors, at}
 let lastHum = null;       // {limit, at}: the child's own hum limit (Sky Glide's "mmm"); limit null: checked, nothing learnt
 let lastVowelHum = null;  // {ratios, at}: the hum feature of the child's vowels, from any vowel check
-export function savedVowels() { return last && Date.now() - last.at < REUSE_MS ? last.anchors : null; }
-export function savedHum() { return lastHum && Date.now() - lastHum.at < REUSE_MS ? lastHum.limit : null; }
-export function humChecked() { return !!(lastHum && Date.now() - lastHum.at < REUSE_MS); }
+// Level 0 (voiceprofile.js): when this visit has not learnt a vowel yet, the child's saved profile is used.
+const profile = () => { try { return getVoice(); } catch { return null; } };
+export function savedVowels() { if (last && Date.now() - last.at < REUSE_MS) return last.anchors; const v = profile(); return (v && v.anchors) || null; }
+export function savedHum() { if (lastHum && Date.now() - lastHum.at < REUSE_MS) return lastHum.limit; const v = profile(); return (v && v.humLimit) || null; }
+export function humChecked() { if (lastHum && Date.now() - lastHum.at < REUSE_MS) return true; const v = profile(); return !!(v && v.humLimit !== undefined && v.steps && v.steps.mmm); }
 export function forgetVowels() { last = null; lastHum = null; lastVowelHum = null; lastPrints = null; }
 export function rememberVowels(anchors) { last = anchors ? { anchors, at: Date.now() } : null; }
 // The child's own vowel fingerprints (vowelprint.js), kept in memory for the visit like the anchors.
 let lastPrints = null;    // {templates, at}
-export function savedPrints() { return lastPrints && Date.now() - lastPrints.at < REUSE_MS ? lastPrints.templates : null; }
-export function rememberPrints(templates) { lastPrints = templates && Object.keys(templates).length ? { templates: { ...templates }, at: Date.now() } : null; }
+export function savedPrints() {
+  const v = profile(), base = (v && v.templates) || {};
+  const mem = lastPrints && Date.now() - lastPrints.at < REUSE_MS ? lastPrints.templates : null;
+  const all = { ...base, ...(mem || {}) };
+  return Object.keys(all).length ? all : null;
+}
+export function rememberPrints(templates) {
+  lastPrints = templates && Object.keys(templates).length ? { templates: { ...templates }, at: Date.now() } : null;
+  try { addTemplates(templates); } catch {}
+}
 
 // Learn the fingerprint of the vowel just held (frames: single-frame prints collected while it was held).
 // Refused (null) when it is too close to another vowel already learnt: the child probably said that

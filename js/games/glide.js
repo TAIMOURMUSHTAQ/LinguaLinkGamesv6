@@ -16,6 +16,7 @@ import { VOWEL_HEIGHT } from "../kit/vowel.js";
 import { savedVowels, savedHum, rememberVowels, forgetVowels, savedPrints, rememberPrints, learnPrint, VOWEL_LETTER } from "../kit/vowelcheck.js";
 import { learnVowel } from "../kit/vowel.js";
 import { speakWord } from "../kit/audio.js";
+import { noteRound } from "../kit/voiceprofile.js";
 import { clampScore } from "../kit/results.js";
 
 // All five sounds on every level. Later levels are faster, with smaller rings, a mixed order, and a
@@ -31,7 +32,8 @@ export const LEVELS = [
 const TOP = 120, BOTTOM = 620; // flying band in screen pixels
 const BIRD_X = 320;
 const RATE = 0.7;              // band heights per second the bird can climb or dive
-const WAIT_LIMIT = 15;         // Stop and say: seconds before moving on from one ring
+const REPROMPT_SEC = 8;        // waiting at a ring this long: its sound is said again (a ring never passes by itself)
+const HOVER_X = BIRD_X + 260;  // Keep flying: a ring this close waits until the bird is at its height, making its sound
 export const LANES = ["mmm", "ooo", "aah", "ehh", "sss"];   // bottom to top
 export const GLIDE_VOWELS = ["ooo", "aah", "ehh"];         // judged as vowels
 export { forgetVowels as resetCalibration };
@@ -179,7 +181,20 @@ const def = {
     const nextRing = () => rings.find((r) => r.state === "open");
 
     g.onPointer = (type, x, y) => { if (ctx.mode === "touch" && (type === "down" || ctx.pointer.down)) { g.targetH = clamp((BOTTOM - y) / (BOTTOM - TOP), 0, 1); if (g.waiting) g.touched = true; } };
-    g.start = () => { const nx = nextRing(); if (nx) { announce(nx.v); g.lastAnnounced = nx; } };
+    g.start = () => { const nx = nextRing(); if (nx) { announce(nx.v); nx.announced = true; } };
+    g.speedK = 1;  // how fast the world moves (0..1): it slows to a hover in front of a ring that waits
+    // A grown-up can move on from a ring: it counts as missed.
+    const skipRing = () => {
+      const nx = nextRing();
+      if (!nx || g.done) return;
+      nx.state = "miss"; g.passed++; g.errors.push(1);
+      const bv = (g.byVowel[nx.v] ||= { hit: 0, total: 0 }); bv.total++;
+      ctx.event("ring_skipped", { ring: g.passed, vowel: nx.v });
+      if (sensors) noteRound(false);
+      g.adaptive.miss(ctx.time); retune();
+      g.waiting = false; g.speedK = 1;
+    };
+    ctx.setControls([{ id: "skip", kind: "tap", label: ctx.t("skip"), onTap: skipRing }]);
 
     // A voice: the loudness and voice-band checks, or the voice detector (vad.js), which adds soft
     // voices it hears as speech (it misses steady vowels and hums, so it never vetoes).
@@ -209,7 +224,11 @@ const def = {
 
     const moveBird = (dt) => {
       if (sensors) {
-        g.heard = heardVowel();
+        // a heard sound must last 0.12 s, so a one-frame misreading never moves the bird
+        const raw = heardVowel();
+        g.heardT = raw && raw === g.lastHeard ? (g.heardT || 0) + dt : 0;
+        g.lastHeard = raw;
+        g.heard = raw && g.heardT >= 0.12 ? raw : null;
         // a guess must stay the same for 0.3 s, so a reading that flickers for a frame never moves the bird
         const guess = g.heard ? null : guessVowel();
         g.guessT = guess && guess === g.lastGuess ? (g.guessT || 0) + dt : 0;
@@ -243,6 +262,7 @@ const def = {
         r.state = "hit"; g.hits++; ctx.sfx.chime(g.hits); ctx.fx.burst(BIRD_X, yOf(r.h), { n: 12, speed: 180 });
         if (g.hits % 4 === 0) ctx.praise(W / 2, 200);
         ctx.event("ring_hit", { ring: g.passed, vowel: r.v, gap: Math.round(g.gap) });
+        if (sensors) noteRound(true);
         g.adaptive.success(ctx.time); retune();
       } else {
         r.state = "miss"; ctx.event("ring_miss", { ring: g.passed, vowel: r.v, bird: Math.round(g.birdH * 100) / 100, gap: Math.round(g.gap) });
@@ -256,8 +276,9 @@ const def = {
       moveBird(dt);
       const nx = nextRing();
       // each new ring's sound is said as it comes (Keep flying; Stop and say says it at the ring)
-      if (!stopMode && nx && nx !== g.lastAnnounced && nx.x < W + 120 && (!g.lastAnnounced || g.lastAnnounced.v !== nx.v)) { announce(nx.v); g.lastAnnounced = nx; }
-      else if (nx && nx !== g.lastAnnounced && g.lastAnnounced && g.lastAnnounced.v === nx.v) g.lastAnnounced = nx;
+      // Keep flying: each ring's sound is said once the ring is on screen and the one before has passed,
+      // the same sound again too (Stop and say says it at the ring)
+      if (!stopMode && nx && !nx.announced && nx.x <= W - 60) { nx.announced = true; nx.waitT = 0; announce(nx.v); }
       // learn the child's own vowel the first time the next ring asks for it and it is heard
       // (any steady voiced sound counts, as the ring asks for this vowel; not a hum, a hiss, or a sound
       // that is clearly another vowel already learnt, such as the previous ring's still being held)
@@ -299,15 +320,25 @@ const def = {
           // the child must answer each ring, even if the bird is already at its height: with the microphone
           // by saying the ring's sound, by touch with a drag or an arrow key
           g.inGapT = inGap && (sensors ? g.promptAnswered : g.touched) ? g.inGapT + dt : 0;
-          if (g.inGapT > 0.35 || g.waitT > WAIT_LIMIT) {
-            if (g.waitT > WAIT_LIMIT) ctx.event("prompt_timeout", { ring: g.passed + 1 });
-            g.waiting = false;
-          }
+          if (g.inGapT > 0.35) g.waiting = false;
+          // no time limit: the sound is said again while the bird waits (a grown-up can Skip)
+          else if (!(mic && mic.selfSound) && (g.remindT = (g.remindT || 0) + dt) > REPROMPT_SEC) { g.remindT = 0; ctx.event("prompt_reminder", { ring: g.passed + 1, vowel: nx.v }); announce(nx.v); }
         }
       }
-      if (!g.waiting) {
+      let wantSpeed = g.waiting ? 0 : 1;
+      if (!stopMode && nx && nx.x <= HOVER_X && nx.x > BIRD_X) {
+        const inGap = Math.abs(yOf(g.birdH) - yOf(nx.h)) < g.gap * 0.6;
+        const ready = inGap && (sensors ? g.heard === nx.v || g.guess === nx.v : true);
+        if (!ready) {
+          wantSpeed = 0;
+          if (!(mic && mic.selfSound) && (nx.waitT = (nx.waitT || 0) + dt) > REPROMPT_SEC) { nx.waitT = 0; ctx.event("prompt_reminder", { ring: g.passed + 1, vowel: nx.v }); announce(nx.v); }
+        }
+      }
+      g.speedK = lerp(g.speedK ?? 1, wantSpeed, Math.min(1, dt * (wantSpeed ? 2 : 4)));
+      g.hovering = !stopMode && wantSpeed === 0;
+      if (g.speedK > 0.01) {
         for (const r of rings) {
-          r.x -= g.speed * dt;
+          r.x -= g.speed * g.speedK * dt;
           if (r.state === "open" && r.x <= BIRD_X) passRing(r);
         }
       }
@@ -357,7 +388,7 @@ const def = {
       // what to say for the next ring
       const nx = nextRing();
       if (nx) {
-        const big = stopMode && g.waiting;
+        const big = (stopMode && g.waiting) || g.hovering;
         const w = big ? 520 : 360, h = big ? 110 : 70, x = W - w - 28, y = 26;
         c.save(); c.shadowColor = "rgba(0,0,0,0.2)"; c.shadowBlur = 14; c.fillStyle = "rgba(255,255,255,0.93)"; rr(c, x, y, w, h, h / 2); c.fill(); c.restore();
         label(c, ctx.t("cueSay", { l: VOWEL_LETTER[nx.v], s: ctx.t("snd_" + nx.v) }), x + w / 2, y + h / 2, { size: big ? 46 : 30, color: "#2b2d42", shadow: false, weight: 800 });

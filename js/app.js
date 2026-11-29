@@ -9,9 +9,12 @@ import { getProgress, isUnlocked, currentLevel, totalStars, clearProgress, STICK
 import { describe, perRound, formatDuration, progressByLevel } from "./kit/report.js";
 import { preload, onLoadProgress, isLoaded, warmEngine } from "./kit/vision.js";
 import { warmVad } from "./kit/vad.js";
+import { warmWords } from "./kit/words.js";
 import { W, H } from "./kit/draw.js";
+import { VOICE_GAMES, usePatient, isAutomatic, players, activePlayer, addPlayer, choosePlayer, AVATARS,
+  getVoice, warmupDone, refreshDue, forgetVoice, profileAgeDays } from "./kit/voiceprofile.js";
 
-const VERSION = "6.5.0";
+const VERSION = "6.6.0";
 const cfg = getConfig();
 let runner = null;
 let GAMES = [], byId = {};
@@ -205,24 +208,39 @@ function openMap(id, { push = true } = {}) {
   if (!g) return;
   if (runner) { runner.destroy(); runner = null; }
   currentMap = id;
+  // Word Garden (English): start loading the on-device word checker now, so it is ready by the first word
+  if (id === "garden" && cfg.mode !== "touch" && cfg.gardenLang !== "ur") warmWords();
   const p = getProgress();
   const map = $("#map");
   map.style.setProperty("--game", g.color);
   $("#mapTitle").textContent = gameText(g, "title");
   $("#mapSub").textContent = gameText(g, "focus");
-  const cur = currentLevel(id, unlockOpts(), p);
+  const warm = hasWarmup(id);                 // Level 0 (My Voice) comes first on the voice games
+  const needWarm = warm && needsWarmup(id);
+  const due = warm && !needWarm ? refreshDue() : null;
+  const cur = needWarm ? -1 : currentLevel(id, unlockOpts(), p);
   const best = (p.games[id] && p.games[id].best) || zeros(g);
-  const pos = nodePositions(g.levels.length);
-  map.classList.toggle("many-levels", g.levels.length > 5);
+  const pos = nodePositions(g.levels.length + (warm ? 1 : 0));
+  map.classList.toggle("many-levels", g.levels.length + (warm ? 1 : 0) > 5);
   $("#mapPathLine").setAttribute("d", pos.map(([x, y], i) => {
     if (!i) return `M ${x} ${y}`;
     const [px, py] = pos[i - 1];
     return `C ${(px + x) / 2} ${py}, ${(px + x) / 2} ${y}, ${x} ${y}`;
   }).join(" "));
   const rtl = lang() === "ur";
-  $("#mapNodes").innerHTML = g.levels.map((lv, i) => {
-    const open = isUnlocked(id, i, unlockOpts(), p);
-    const [x, y] = pos[i];
+  const node0 = warm ? (() => {
+    const [x, y] = pos[0];
+    return `<button class="node node-zero ${needWarm ? "current" : ""} ${due ? "due" : ""}" type="button" data-level="warm" style="left:${rtl ? 100 - x : x}%;top:${y}%"
+        aria-label="${esc(`${t("level")} 0: ${t("voice.title")}${due ? " (" + t("v0_due") + ")" : ""}`)}">
+      ${needWarm ? `<span class="here" aria-hidden="true">⭐</span>` : due ? `<span class="here" aria-hidden="true">🔔</span>` : ""}
+      <span class="disc">${warmupDone() ? "✓" : "0"}</span>
+      <span class="name">${esc(t("voice.title"))}</span>
+      <span class="nstars" aria-hidden="true">🎤</span>
+    </button>`;
+  })() : "";
+  $("#mapNodes").innerHTML = node0 + g.levels.map((lv, i) => {
+    const open = isOpen(id, i, p);
+    const [x, y] = pos[i + (warm ? 1 : 0)];
     const s = best[i] || 0;
     return `<button class="node ${open ? "" : "locked"} ${i === cur ? "current" : ""}" type="button" data-level="${i}" style="left:${rtl ? 100 - x : x}%;top:${y}%"
         aria-label="${esc(`${t("level")} ${i + 1}: ${levelText(g, i, "name")}${open ? "" : " (" + t("locked", { n: i }) + ")"}`)}">
@@ -235,11 +253,12 @@ function openMap(id, { push = true } = {}) {
   if (rtl) $("#mapPathLine").setAttribute("transform", ""), $(".map-path").style.transform = "scaleX(-1)";
   else $(".map-path").style.transform = "";
   $("#mapNodes").querySelectorAll(".node").forEach((b) => b.addEventListener("click", () => {
+    if (b.dataset.level === "warm") { sfx.tap(); startWarmup(id, Math.max(0, currentLevel(id, unlockOpts()))); return; }
     const li = +b.dataset.level;
-    if (!isUnlocked(id, li, unlockOpts())) {
+    if (!isOpen(id, li)) {
       sfx.locked();
       b.classList.remove("shake"); void b.offsetWidth; b.classList.add("shake");
-      mapToast(t("locked", { n: li }));
+      mapToast(li === 0 ? t("v0_first") : t("locked", { n: li }));
       return;
     }
     sfx.tap();
@@ -249,6 +268,67 @@ function openMap(id, { push = true } = {}) {
   showScreen("map", { push });
   startMusic(id);
   prepareCamera(g);
+  syncWho(warm);
+  if (due) setTimeout(() => mapToast(t("v0_due")), 500);
+}
+
+// ---------- Level 0 (My Voice) and who is playing ----------
+// The voice games start with Level 0 when the device uses sensors; it is done once for all of them.
+const hasWarmup = (id) => VOICE_GAMES.includes(id) && cfg.mode !== "touch";
+const needsWarmup = (id) => hasWarmup(id) && !cfg.unlockAll && cfg.voiceStart !== false && !warmupDone();
+const isOpen = (id, li, p) => (li === 0 && needsWarmup(id) ? false : isUnlocked(id, li, unlockOpts(), p));
+
+// Start Level 0, then go on to level `li` of game `id`. Played on its own, the device first asks who is playing.
+function startWarmup(id, li = 0) {
+  const go = () => { currentMap = id; launch("voice", 0, { next: { id, levelIndex: li } }); };
+  if (isAutomatic() || cfg.embedded) return go();
+  openWho(go);
+}
+
+function syncWho(show) {
+  const b = $("#mapWho");
+  if (!b) return;
+  const p = activePlayer();
+  b.hidden = !show || isAutomatic() || !!cfg.embedded;
+  b.innerHTML = `<span aria-hidden="true">${p ? p.avatar : "👤"}</span> <span>${esc(p ? p.nick : t("guestPlayer"))}</span>`;
+  b.setAttribute("aria-label", t("whoPlaying"));
+}
+
+// "Who is playing?": a nickname and an animal, never a real name. Each player has their own voice profile.
+function openWho(then = null) {
+  const d = $("#who");
+  let pick = AVATARS[0];
+  const finish = () => {
+    d.close();
+    const f = then; then = null;
+    if (f) f();
+    else if (currentMap && !runner) openMap(currentMap, { push: false });
+  };
+  const render = () => {
+    const list = players(), act = activePlayer();
+    d.querySelector("#whoList").innerHTML = list.map((p) => `<button type="button" class="who-player ${act && act.id === p.id ? "on" : ""}" data-id="${esc(p.id)}">
+        <span class="who-av" aria-hidden="true">${p.avatar}</span><b>${esc(p.nick)}</b><small>${esc(t(getVoice(p.id) && getVoice(p.id).done ? "v0_hasVoice" : "v0_noVoice"))}</small></button>`).join("")
+      + `<button type="button" class="who-player who-guest ${act ? "" : "on"}" data-id=""><span class="who-av" aria-hidden="true">👤</span><b>${esc(t("guestPlayer"))}</b><small>${esc(t("guestNote"))}</small></button>`;
+    d.querySelector("#whoAvatars").innerHTML = AVATARS.map((a) => `<button type="button" class="who-avpick" aria-pressed="${a === pick}" data-av="${a}">${a}</button>`).join("");
+    d.querySelectorAll(".who-player").forEach((b) => b.addEventListener("click", () => { sfx.tap(); choosePlayer(b.dataset.id || null); finish(); }));
+    d.querySelectorAll(".who-avpick").forEach((b) => b.addEventListener("click", () => { sfx.tap(); pick = b.dataset.av; render(); }));
+  };
+  d.querySelector("#whoForm").onsubmit = (e) => {
+    e.preventDefault();
+    addPlayer({ nick: d.querySelector("#whoNick").value, avatar: pick });
+    d.querySelector("#whoNick").value = "";
+    sfx.tap();
+    finish();
+  };
+  d.onclose = () => { then = null; syncWho(true); };
+  d.querySelector("#whoTitle").textContent = t("whoPlaying");
+  d.querySelector("#whoNew").textContent = t("newPlayer");
+  d.querySelector("#whoNick").placeholder = t("nickname");
+  d.querySelector("#whoNick").setAttribute("aria-label", t("nickname"));
+  d.querySelector("#whoAdd").textContent = t("addPlayer");
+  d.querySelector("#whoHint").textContent = t("whoHint");
+  render();
+  if (!d.open) d.showModal();
 }
 
 let toastT = 0;
@@ -281,9 +361,11 @@ function prepareCamera(g) {
 }
 
 // ---------- game ----------
-function launch(id, levelIndex = 0) {
+function launch(id, levelIndex = 0, { next = null } = {}) {
   const def = byId[id];
   if (!def || !Runner) return;
+  // a voice game waits for Level 0 (My Voice) the first time; Level 0 then goes on to this level
+  if (id !== "voice" && needsWarmup(id)) { startWarmup(id, levelIndex); return; }
   levelIndex = Math.max(0, Math.min(def.levels.length - 1, levelIndex | 0));
   if (runner) runner.destroy();
   for (const s of SCREENS) $("#" + s).hidden = true;
@@ -302,12 +384,13 @@ function launch(id, levelIndex = 0) {
   runner = new Runner(els, def, {
     levelIndex,
     config: cfg,
-    canPlayLevel: (gid, li) => isUnlocked(gid, li, unlockOpts()),
+    canPlayLevel: (gid, li) => isOpen(gid, li),
+    next,
     onExit: () => {
       runner = null;
       document.title = t("brand");
       if (cfg.embedded) notifyParentExit();
-      else openMap(id, { push: false });
+      else openMap(id === "voice" ? (next && next.id) || currentMap || "breeze" : id, { push: false });
     },
     onNavigate: (gid, li) => launch(gid, li),
     onReport: cfg.embedded ? null : (rid) => openGrown("sessions", rid),
@@ -481,10 +564,27 @@ function levelTrend(rows, id) {
   return `<ul class="trend-list">${lines.map((l) => `<li><b>${esc(t("level"))} ${l.level}</b> ${esc(t(l.label))}: ${l.sessions > 1 ? `${esc(l.first)} → ` : ""}<strong>${esc(l.latest)}</strong> ${l.change > 0 ? `<span class="up">▲</span>` : l.change < 0 ? `<span class="down">▼</span>` : ""} <span class="muted">(×${l.sessions})</span></li>`).join("")}</ul>`;
 }
 
+// Level 0: the voice profile of the player now playing (features only, on this device)
+function voiceProfileHtml() {
+  const v = getVoice(), who = activePlayer();
+  const name = isAutomatic() || cfg.embedded ? "" : `${who ? who.avatar + " " + who.nick : "👤 " + t("guestPlayer")} · `;
+  if (!v || !v.done) return `<div class="vp-card"><h4>${esc(t("voiceProfiles"))}</h4><p class="muted">${esc(name)}${esc(t("v0_none"))}</p>
+    ${cfg.mode !== "touch" ? `<button class="btn btn-ghost" type="button" data-vp="redo">${esc(t("v0_redo"))}</button>` : ""}</div>`;
+  const days = profileAgeDays(v), due = refreshDue(v);
+  const steps = Object.values(v.steps || {}), ok = steps.filter((x) => x === "ok").length;
+  const pr = v.pitch && v.pitch.lo && v.pitch.hi ? `${v.pitch.lo}–${v.pitch.hi} Hz` : "–";
+  return `<div class="vp-card"><h4>${esc(t("voiceProfiles"))}</h4>
+    <p class="muted">${esc(name)}${esc(days ? t("v0_checked", { n: days }) : t("v0_checkedToday"))}</p>
+    <ul class="vp-facts"><li><span>${esc(t("v0_sounds"))}</span><b>${ok} / ${steps.length || 10}</b></li><li><span>${esc(t("v0_range"))}</span><b>${esc(pr)}</b></li><li><span>${esc(t("v0_hold"))}</span><b>${esc(t("v0_seconds", { n: Math.round(v.holdSec || 0) }))}</b></li></ul>
+    ${due ? `<p class="vp-due">🔔 ${esc(t("v0_dueNote", { why: t(due === "age" ? "v0_dueAge" : "v0_dueMisses") }))}</p>` : ""}
+    <div class="vp-actions">${cfg.mode !== "touch" ? `<button class="btn btn-primary" type="button" data-vp="redo">${esc(t("v0_redo"))}</button>` : ""}
+    <button class="btn btn-ghost" type="button" data-vp="forget">${esc(t("v0_forget"))}</button></div></div>`;
+}
+
 function renderProgress() {
   const p = getProgress();
   const rows = history();
-  $("#panel-progress").innerHTML = `<h3>${esc(t("tabProgress"))}</h3><div class="prog">${GAMES.map((g) => {
+  $("#panel-progress").innerHTML = `<h3>${esc(t("tabProgress"))}</h3>${voiceProfileHtml()}<div class="prog">${GAMES.map((g) => {
     const gp = p.games[g.id];
     const mine = rows.filter((r) => r.game === g.id);
     const scores = mine.slice(0, 10).map((r) => r.score).reverse();
@@ -495,6 +595,12 @@ function renderProgress() {
       ${levelTrend(mine, g.id)}
     </div>`;
   }).join("")}</div>`;
+  $("#panel-progress").querySelectorAll("[data-vp]").forEach((b) => b.addEventListener("click", () => {
+    sfx.tap();
+    if (b.dataset.vp === "forget") { let armed = b.dataset.armed === "1"; if (!armed) { b.dataset.armed = "1"; b.textContent = t("v0_forgetConfirm"); return; } forgetVoice(); renderProgress(); if (currentMap) openMap(currentMap, { push: false }); return; }
+    $("#grown").close();
+    startWarmup(currentMap && VOICE_GAMES.includes(currentMap) ? currentMap : "breeze", 0);
+  }));
 }
 
 function renderPick() {
@@ -579,6 +685,7 @@ function renderAbout() {
 
 // ---------- start ----------
 async function init() {
+  usePatient(cfg.patientRef);
   applyPrefs();
   i18nStatic();
   listenForAcks();
@@ -588,6 +695,7 @@ async function init() {
   document.querySelectorAll(".music-toggle").forEach((b) => b.addEventListener("click", () => { unlock(); toggleMusic(); }));
   holdToOpen($("#openGrown"), 2000, () => { sfx.tap(); openGrown("sessions"); });
   $("#mapBack").addEventListener("click", () => { sfx.tap(); showHome(); });
+  $("#mapWho").addEventListener("click", () => { sfx.tap(); openWho(); });
   document.querySelectorAll("[data-close]").forEach((b) => b.addEventListener("click", () => b.closest("dialog").close()));
   document.querySelectorAll("dialog").forEach((d) => d.addEventListener("click", (e) => { if (e.target === d) d.close(); }));
   document.querySelectorAll(".gr-tabs [role=tab]").forEach((b) => b.addEventListener("click", () => selectTab(b.dataset.tab)));
@@ -609,6 +717,7 @@ async function init() {
     openGrownUps: (tab) => openGrown(tab),
     games: () => GAMES.map((g) => ({ id: g.id, title: g.title, levels: g.levels.map((l) => l.name) })),
     finishNow: () => runner && runner.forceFinish(),
+    voiceProfile: () => getVoice(),
     runner: () => runner,
   };
 
