@@ -320,7 +320,7 @@ export class Runner {
       if (this.closed) return;
     }
     if (this.tracker && needs === "pose") {
-      this._overlay(this._loadingCard(t("calibrating"), t("standBack")));
+      this._overlay(this._loadingCard(t("calibrating"), t(this.def.poseHint ? this.def.poseHint(this.level) : "standBack")));
       this.poseBase = await this._samplePose(10000);
       if (this.closed) return;
       this.event("calibrated_pose", { seen: !!this.poseBase });
@@ -627,7 +627,6 @@ export class Runner {
     const head = result.stars === 3 ? t("greatJob") : result.stars >= 1 ? t("wellDone") : t("keepGoing");
     const sug = this.def.noProgress ? t(r.metrics && r.metrics.sounds_learnt ? "v0_saved" : "v0_notSaved")
       : { next: t("suggestNext"), stay: t("suggestStay"), easier: t("suggestEasier"), unfinished: t("suggestUnfinished") }[result.suggestion];
-    const nextLabel = target ? t("v0_go") : t("nextLevel");
     // The child's result card shows stars, counts and whole seconds only: no points and no
     // percentages. The full numbers stay in the grown-ups' report and in the result sent to LinguaLink360.
     const plain = (v) => !/%/.test(String(v));
@@ -636,6 +635,7 @@ export class Runner {
     const starHtml = [0, 1, 2].map((i) => `<span class="star ${i < starsFor(result.score) ? "on" : ""}" aria-hidden="true"></span>`).join("");
     const nextIndex = this.levelIndex + 1;
     const target = this.nextTarget;
+    const nextLabel = target ? t("v0_go") : t("nextLevel");
     const hasNext = target ? true : nextIndex < this.def.levels.length && this.canPlayLevel(this.def.id, nextIndex);
     const nextFirst = hasNext && (!!target || result.suggestion === "next");
     const change = therapyChange(result, earlier);

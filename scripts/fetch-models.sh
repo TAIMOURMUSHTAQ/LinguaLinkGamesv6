@@ -11,5 +11,11 @@ curl -L --fail -o models/hand_landmarker.task \
   https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task
 curl -L --fail -o models/pose_landmarker_lite.task \
   https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task
-ls -lh models/*.task
+# Word Garden's sound check (English): wav2vec2-base-960h, 4-bit ONNX (Apache-2.0)
+W=models/wav2vec2-base-960h-ONNX
+mkdir -p "$W/onnx"
+for f in config.json preprocessor_config.json vocab.json tokenizer.json tokenizer_config.json special_tokens_map.json quantize_config.json onnx/model_bnb4.onnx; do
+  curl -L --fail -o "$W/$f" "https://huggingface.co/Xenova/wav2vec2-base-960h/resolve/main/$f"
+done
+ls -lh models/*.task "$W/onnx"
 echo "Done. Fish Feast and Firefly Night will now load their models from ./models."

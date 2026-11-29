@@ -39,6 +39,15 @@ export function describe(result) {
       if (m.accuracy_pct != null) out.push(t("r_pitch_match", { p: m.accuracy_pct }));
       if (m.lowest_hz && m.highest_hz) out.push(t("r_pitch_range", { lo: m.lowest_hz, hi: m.highest_hz, st: m.pitch_range_semitones }));
       break;
+    case "shapes": {
+      out.push(t("r_shapes_lines", { done: m.lines_coloured ?? 0, total: m.lines_total ?? 0, n: m.pictures_done ?? 0 }));
+      if (m.on_target_pct != null) out.push(t("r_shapes_on", { p: m.on_target_pct }));
+      const kinds = ["high", "steady", "low", "slideUp", "slideDown", "hold"].filter((k) => m.by_kind && m.by_kind[k]);
+      if (kinds.length) out.push(t("r_shapes_kinds", { list: kinds.map((k) => `${t("kind_" + k)} ${m.by_kind[k].coloured}/${m.by_kind[k].total}`).join(", ") }));
+      if (m.lowest_hz && m.highest_hz) out.push(t("r_pitch_range", { lo: m.lowest_hz, hi: m.highest_hz, st: m.pitch_range_semitones }));
+      if (m.lines_skipped) out.push(t("r_shapes_skipped", { n: m.lines_skipped }));
+      break;
+    }
     case "mouth":
       out.push(t("r_mouth_moves", { done: m.moves_done, total: m.moves_total }));
       if (m.longest_hold_sec != null) out.push(t("r_mouth_hold", { s: sec(m.longest_hold_sec), t: m.hold_final_target_sec }));
@@ -56,8 +65,12 @@ export function describe(result) {
     case "garden": {
       out.push(t("r_garden_clear", { n: m.clear, total: m.items_total }));
       out.push(t("r_garden_first", { n: m.clear_first_try }));
-      if (m.judged_auto) out.push(t("r_garden_auto", { n: m.judged_auto, total: m.items_total, where: t(m.word_check === "local" ? "whereLocal" : "whereOnline") }));
+      // the sound check judges each word's sound; a recogniser only whether the word was recognisable
+      if (m.judged_auto) out.push(m.word_check === "sound" ? t("r_garden_sound", { n: m.judged_auto, total: m.items_total })
+        : t("r_garden_auto", { n: m.judged_auto, total: m.items_total, where: t(m.word_check === "online" ? "whereOnline" : "whereLocal") }));
       if (m.judged_adult) out.push(t("r_garden_adult", { n: m.judged_adult }));
+      if (m.sounded_like && m.sounded_like.length) out.push(t("r_garden_swaps", { list: m.sounded_like.map((x) => `${x.sounded_like} → ${x.item}`).join(", ") }));
+      if (m.word_check_problem && m.variant === "auto") out.push(t("r_garden_noauto", { why: m.word_check_problem }));
       if (m.said_not_checked) out.push(t("r_garden_said", { n: m.said_not_checked }));
       const soundsLine = Object.entries(m.by_sound || {}).map(([k, v]) => `/${k}/ ${v.clear}/${v.total}`).join(", ");
       if (soundsLine) out.push(t("r_garden_sounds", { list: soundsLine }));
@@ -121,6 +134,7 @@ export const THERAPY_MEASURE = {
   breeze: { label: "longestHold", key: "longest_hold_sec", unit: " s" },
   glide: { label: "accuracy", key: "accuracy_pct", unit: "%" },
   pitch: { label: "accuracy", key: "accuracy_pct", unit: "%" },
+  shapes: { label: "accuracy", key: "on_target_pct", unit: "%" },
   mouth: { label: "longestHold", key: "longest_hold_sec", unit: " s" },
   firefly: { label: "score", top: "score", unit: "" },
   garden: { label: "clearLbl", key: "clear_pct", unit: "%" },

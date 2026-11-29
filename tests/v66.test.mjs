@@ -193,7 +193,7 @@ test("Level 0: the high note must be higher than the low note (asked once more)"
 test("Level 0 is reachable from the voice games but has no tile of its own; it is complete in Urdu", () => {
   assert.equal(byId.voice, VOICE_START);
   assert.ok(!GAMES.includes(VOICE_START), "no home tile");
-  assert.deepEqual(VP.VOICE_GAMES, ["breeze", "glide", "pitch", "garden"]);
+  assert.deepEqual(VP.VOICE_GAMES, ["breeze", "glide", "pitch", "shapes", "garden"]);
   for (const k of Object.keys(STRING_TABLES.en).filter((k) => /^(v0_|whoPlaying|newPlayer|nickname|addPlayer|whoHint|guest|voiceProfiles|r_voice|voice\.)/.test(k))) assert.ok(STRING_TABLES.ur[k], `Urdu ${k}`);
   for (const s of voice.STEPS) assert.ok(STRING_TABLES.en["v0_say_" + s.id] && STRING_TABLES.ur["v0_say_" + s.id], s.id);
   setLang("ur");

@@ -6,7 +6,7 @@ import { load } from "./storage.js";
 import { SOUNDS_EN } from "./wordlist.js";
 import { isSound } from "./wordgarden.js";
 
-export const GAME_IDS = ["breeze", "glide", "pitch", "mouth", "firefly", "garden", "letters", "numbers", "balance", "body"];
+export const GAME_IDS = ["breeze", "glide", "pitch", "shapes", "mouth", "firefly", "garden", "letters", "numbers", "balance", "body"];
 // Word Garden: "all" (the game's mix) or any sound of the articulation word list (kit/wordlist.js)
 export const GARDEN_SOUNDS = ["all", ...SOUNDS_EN.map((s) => s.id)];
 export const GARDEN_ACCENTS = ["en-US", "en-GB", "en-IN"];

@@ -16,7 +16,7 @@
 // and an animal (never a real name). Without either, the device has one shared profile.
 import { load, save } from "./storage.js";
 
-export const VOICE_GAMES = ["breeze", "glide", "pitch", "garden"];
+export const VOICE_GAMES = ["breeze", "glide", "pitch", "shapes", "garden"];
 export const REFRESH_DAYS = 28;          // suggest Level 0 again after 4 weeks
 export const MISSES_FOR_REFRESH = 5;     // or after this many skipped or stuck rounds in a row
 export const AVATARS = ["🦊", "🐼", "🐯", "🐸", "🐙", "🦄", "🐧", "🐢", "🦁", "🐨", "🐰", "🐳"];

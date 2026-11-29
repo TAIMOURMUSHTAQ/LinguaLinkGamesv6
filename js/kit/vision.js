@@ -174,6 +174,58 @@ export class StablePoint {
   }
 }
 
+// ---------- following one person with the camera (Animal Moves) ----------
+// A grown-up is tall: to fit in the picture they stand far back, where the body is small and the
+// tracking gets unsure, and someone walking past behind them could be tracked instead. So the game
+// follows one person: of the people seen it keeps the one it was already following (else the biggest,
+// most central one), and it zooms the picture in on them (a crop of a high-resolution camera picture),
+// with room above the head for arms reaching up and room to the sides for arms out wide.
+// lm: landmarks in raw camera coordinates (0..1, not mirrored).
+
+// Which of the people found to follow. lock: {x, y} of the person followed until now, or null.
+export function pickPerson(people, lock) {
+  let best = null, bestScore = -Infinity;
+  for (const lm of people || []) {
+    const c = bodyCenter(lm);
+    if (!c) continue;
+    const score = lock ? -Math.hypot(c.x - lock.x, c.y - lock.y) : c.size - 0.25 * Math.abs(c.x - 0.5);
+    if (score > bestScore) { bestScore = score; best = lm; }
+  }
+  return best;
+}
+
+// The middle of the shoulders and hips, and the size of the body (shoulder width).
+export function bodyCenter(lm) {
+  const ok = (i) => lm && lm[i] && (lm[i].visibility ?? lm[i].v ?? 1) >= 0.3;
+  if (![11, 12, 23, 24].every(ok)) return null;
+  const x = (lm[11].x + lm[12].x + lm[23].x + lm[24].x) / 4, y = (lm[11].y + lm[12].y + lm[23].y + lm[24].y) / 4;
+  return { x, y, size: Math.hypot(lm[11].x - lm[12].x, lm[11].y - lm[12].y), torso: Math.abs((lm[11].y + lm[12].y) / 2 - (lm[23].y + lm[24].y) / 2) };
+}
+
+// The part of the camera picture to look at: {x, y, s} (s: its size, as a part of the picture's
+// width and height, so the crop keeps the camera's shape), or null for the whole picture when the
+// person already fills it. Zooms in at most 2.5 times.
+export function zoomFor(lm, aspect = 16 / 9) {
+  const c = bodyCenter(lm);
+  if (!c || !(c.torso > 0)) return null;
+  const shY = (lm[11].y + lm[12].y) / 2, hipY = (lm[23].y + lm[24].y) / 2;
+  const top = shY - c.torso * 1.9;                 // hands reaching high above the head
+  const bottom = hipY + c.torso * 2.3;             // down to the feet
+  // arms out wide: about 2.4 shoulder widths to each side (the width is measured in picture widths)
+  const wide = c.size * 2.4 * 2 + c.size;
+  const s = Math.max(bottom - top, wide, 0.4);
+  if (s >= 0.85) return null;
+  const clampTo = (v) => Math.min(1 - s, Math.max(0, v));
+  return { x: clampTo(c.x - s / 2), y: clampTo((top + bottom) / 2 - s / 2), s };
+}
+
+// Glides the zoom towards where it should be, so the picture does not jump.
+export function easeZoom(cur, want, k = 0.12) {
+  if (!want) return cur && cur.s < 0.8 ? { x: cur.x * (1 - k), y: cur.y * (1 - k), s: cur.s + (1 - cur.s) * k } : null;
+  if (!cur) return want;
+  return { x: cur.x + (want.x - cur.x) * k, y: cur.y + (want.y - cur.y) * k, s: cur.s + (want.s - cur.s) * k };
+}
+
 // ---------- shared loader (one per visit) ----------
 const shared = { lib: null, wasmBase: WASM_LOCAL, fileset: null, tasks: {}, loading: {}, progress: {} };
 const listeners = new Set();
@@ -249,7 +301,8 @@ export function preload(kind, { modelBase = null } = {}) {
     const make = (delegate) => {
       const baseOptions = { modelAssetBuffer: bytes, delegate };
       if (kind === "face") return FaceLandmarker.createFromOptions(shared.fileset, { baseOptions, runningMode: "VIDEO", numFaces: 1, outputFaceBlendshapes: true, minFaceDetectionConfidence: conf, minFacePresenceConfidence: conf, minTrackingConfidence: conf });
-      if (kind === "pose") return PoseLandmarker.createFromOptions(shared.fileset, { baseOptions, runningMode: "VIDEO", numPoses: 1, minPoseDetectionConfidence: conf, minPosePresenceConfidence: conf, minTrackingConfidence: conf });
+      // two people: the game can tell the child from someone walking past behind them
+      if (kind === "pose") return PoseLandmarker.createFromOptions(shared.fileset, { baseOptions, runningMode: "VIDEO", numPoses: 2, minPoseDetectionConfidence: conf, minPosePresenceConfidence: conf, minTrackingConfidence: conf });
       shared.numHands = 2;
       return HandLandmarker.createFromOptions(shared.fileset, { baseOptions, runningMode: "VIDEO", numHands: 2, minHandDetectionConfidence: conf, minHandPresenceConfidence: conf, minTrackingConfidence: conf });
     };
@@ -286,7 +339,9 @@ export class Tracker {
     this.wholeHand = false;   // a grown-up setting: the middle of the hand always points
     this._points = {};
     this.hands = [];
-    this.pose = { present: false, points: [] }; // 33 {x, y, v} in mirrored screen space 0..1
+    this.pose = { present: false, points: [] }; // 33 {x, y, v} in mirrored screen space 0..1, and aspect
+    this.autoZoom = true;     // pose: zoom in on the person followed (zoomFor)
+    this.zoom = null;
     this._lastVideoTime = -1;
     this._lastTs = 0;
   }
@@ -299,9 +354,19 @@ export class Tracker {
     const modelP = preload(this.kind, { modelBase: this.modelBase });
     modelP.catch(() => {});
     try {
+      // the body game asks for a sharper picture, so a player standing back can be zoomed in on
+      const big = this.kind === "pose";
       this.stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30, max: 30 } }, audio: false,
+        video: { facingMode: "user", width: { ideal: big ? 1280 : 640 }, height: { ideal: big ? 720 : 480 }, frameRate: { ideal: 30, max: 30 } }, audio: false,
       });
+      // keep the camera focusing and adjusting to the light by itself, where it can
+      try {
+        const tr = this.stream.getVideoTracks()[0], cap = tr.getCapabilities ? tr.getCapabilities() : {};
+        const adv = [];
+        if ((cap.focusMode || []).includes("continuous")) adv.push({ focusMode: "continuous" });
+        if ((cap.exposureMode || []).includes("continuous")) adv.push({ exposureMode: "continuous" });
+        if (adv.length) await tr.applyConstraints({ advanced: adv });
+      } catch {}
       if (isCancelled()) { this.stop(); throw new Error("cancelled"); }
       this.video = document.createElement("video");
       this.video.playsInline = true;
@@ -331,7 +396,7 @@ export class Tracker {
     // The shared model needs strictly increasing timestamps across every tracker that uses it.
     const ts = Math.max(now, this._lastTs + 1);
     this._lastTs = ts;
-    const res = this.task.detectForVideo(this.video, ts);
+    const res = this.kind === "pose" ? this._detectPose(ts) : this.task.detectForVideo(this.video, ts);
     const took = performance.now() - now;
     this._cost = this._cost ? this._cost * 0.9 + took * 0.1 : took;
     this._lastRun = now;
@@ -343,11 +408,20 @@ export class Tracker {
       if (shapes) this.face = { present: true, ...blendshapeMap(shapes.categories), mouthW: mouthWidth(lm), ...(faceShape(lm, aspect) || {}), ...(this._tongue(lm) || {}) };
       else this.face = { ...this.face, present: false };
     } else if (this.kind === "pose") {
-      const lm = res.landmarks && res.landmarks[0];
+      const aspect = this.video.videoWidth && this.video.videoHeight ? this.video.videoWidth / this.video.videoHeight : 4 / 3;
+      // the person followed (see pickPerson), in the whole camera picture
+      const lm = pickPerson(res.people, this._lock);
       // A body lost for one or two frames (a quick movement, motion blur) keeps its last position
       // for a moment, so a pose being held is not broken by the camera.
-      if (lm) { this.pose = { present: true, points: lm.map((p) => ({ x: 1 - p.x, y: p.y, v: p.visibility ?? 1 })) }; this._poseAt = now; }
-      else if (!(this.pose.present && now - (this._poseAt || 0) < 300)) this.pose = { present: false, points: [] };
+      if (lm) {
+        this.pose = { present: true, aspect, points: lm.map((p) => ({ x: 1 - p.x, y: p.y, v: p.visibility ?? 1 })) };
+        this._poseAt = now;
+        const c = bodyCenter(lm);
+        if (c) this._lock = { x: c.x, y: c.y };
+        this.zoom = easeZoom(this.zoom, this.autoZoom ? zoomFor(lm, aspect) : null);
+      } else if (!(this.pose.present && now - (this._poseAt || 0) < 300)) this.pose = { present: false, aspect, points: [] };
+      // nobody seen for a while: look at the whole picture again, for anyone
+      if (now - (this._poseAt || 0) > 900) { this.zoom = null; this._lock = null; }
     } else {
       const found = res.landmarks || [];
       // the same for hands: a hand missing for a moment stays where it was
@@ -371,6 +445,23 @@ export class Tracker {
         return { ...h, x: p.x, y: p.y, by: p.by, finger: p.finger };
       });
     }
+  }
+
+  // Pose: looks at the zoomed part of the picture (see zoomFor), and gives back every person found,
+  // in the coordinates of the whole picture.
+  _detectPose(ts) {
+    const v = this.video, z = this.zoom;
+    let src = v;
+    if (z && v.videoWidth) {
+      const sw = Math.round(z.s * v.videoWidth), sh = Math.round(z.s * v.videoHeight);
+      if (!this._zc) { this._zc = document.createElement("canvas"); this._zcx = this._zc.getContext("2d"); }
+      if (this._zc.width !== sw || this._zc.height !== sh) { this._zc.width = sw; this._zc.height = sh; }
+      this._zcx.drawImage(v, z.x * v.videoWidth, z.y * v.videoHeight, sw, sh, 0, 0, sw, sh);
+      src = this._zc;
+    }
+    const res = this.task.detectForVideo(src, ts);
+    const people = (res.landmarks || []).map((lm) => (z ? lm.map((p) => ({ ...p, x: z.x + p.x * z.s, y: z.y + p.y * z.s })) : lm));
+    return { people };
   }
 
   // Reads the picture around the mouth for tongueShape: the area is copied into a small canvas.
@@ -400,16 +491,26 @@ export class Tracker {
   drawPreview(canvas) {
     if (!this.video || this.video.readyState < 2 || !canvas) return;
     const c = canvas.getContext("2d");
-    const w = canvas.width, h = canvas.height;
+    const cw = canvas.width, ch = canvas.height;
+    // the whole picture, not stretched: a wide camera picture gets dark bars above and below
+    const vw = this.video.videoWidth || cw, vh = this.video.videoHeight || ch;
+    const k = Math.min(cw / vw, ch / vh), w = vw * k, h = vh * k, ox = (cw - w) / 2, oy = (ch - h) / 2;
+    c.fillStyle = "#000"; c.fillRect(0, 0, cw, ch);
     c.save();
-    c.translate(w, 0);
+    c.translate(ox + w, oy);
     c.scale(-1, 1);
     c.drawImage(this.video, 0, 0, w, h);
     c.restore();
+    if (this.kind === "pose" && this.zoom) {
+      // the part of the picture the game is looking at
+      const z = this.zoom;
+      c.save(); c.strokeStyle = "rgba(255,255,255,0.85)"; c.lineWidth = 2; c.setLineDash([6, 5]);
+      c.strokeRect(ox + (1 - z.x - z.s) * w, oy + z.y * h, z.s * w, z.s * h); c.restore();
+    }
     if (this.kind === "hands") {
       for (const p of this.hands) {
         c.fillStyle = p.hand === "left" ? "#4aa3ff" : "#ff9f43";
-        c.beginPath(); c.arc(p.x * w, p.y * h, 5, 0, Math.PI * 2); c.fill();
+        c.beginPath(); c.arc(ox + p.x * w, oy + p.y * h, 5, 0, Math.PI * 2); c.fill();
       }
     }
   }

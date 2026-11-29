@@ -230,6 +230,22 @@ try {
   check("Voice Painter: the microphone hears the pitch while painting", painting.length > 20, `samples ${painting.length}`);
   check("Voice Painter: a higher note paints higher than a lower note", lows.length > 3 && highs.length > 3 && mean(highs) - mean(lows) > 0.3, `low note height ${mean(lows).toFixed(2)}, high note height ${mean(highs).toFixed(2)}`);
   check("Voice Painter: no script errors while playing", painter.errors.length === 0, JSON.stringify(painter.errors.slice(0, 2)));
+
+  // ---------- Colour by Voice: a middle, a high and a low note in turn colour level 1 ----------
+  // 3 s at 245 Hz (also the voice check), 3 s at 310 Hz (4 semitones up), 3 s at 195 Hz (4 down), over
+  // and over. Each line only colours while its own voice is heard, so the picture fills in turn.
+  const cycle = () => { const p = [vowel(245, VOICE.aah[1], 3, 0.25), vowel(310, VOICE.aah[1], 3, 0.25), vowel(195, VOICE.aah[1], 3, 0.25)]; const x = new Float64Array(p.reduce((a, b) => a + b.length, 0)); let o = 0; for (const q of p) { x.set(q, o); o += q.length; } return x; };
+  const SH = "{ phase: r.game.phase, pic: r.game.pic, line: r.game.line, u: r.game.u, ok: r.game.ok, kind: r.game.lines[r.game.line] && r.game.lines[r.game.line].kind, hz: r.mic && r.mic.pitchHz, center: r.game.center }";
+  const colour = await playWith("shapes-cycle.wav", cycle, "shapes", 0, 110, SH);
+  const last = colour.out[colour.out.length - 1] || {};
+  const lines = colour.out.filter((s) => s.phase === "paint" && s.hz);
+  const wrong = lines.filter((s) => s.ok && ((s.kind === "high" && s.hz < 260) || (s.kind === "low" && s.hz > 230)));
+  check("Colour by Voice: the voice check finds the middle note", last.center > 225 && last.center < 265, `middle ${Math.round(last.center)} Hz`);
+  check("Colour by Voice: the three notes colour the whole level", last.pic === 2 && last.t < 108, `ended on picture ${last.pic + 1}, line ${last.line + 1}, after ${Math.round(last.t || 0)} s`);
+  // the test reads the raw pitch, the game its steady pitch: at the moment a note changes the two can
+  // differ for one sample, so up to 1% of samples may fall on such a change
+  check("Colour by Voice: a low note never colours a line going up, nor a high note a line going down", lines.length > 20 && wrong.length <= Math.floor(lines.length * 0.01), `samples ${lines.length}, wrong ${wrong.length}`);
+  check("Colour by Voice: no script errors while playing", colour.errors.length === 0, JSON.stringify(colour.errors.slice(0, 2)));
 } catch (e) {
   check("Test run finished without crashing", false, (e && e.stack) || e);
 } finally {

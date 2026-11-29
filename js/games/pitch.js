@@ -51,6 +51,9 @@ const REUSE_MS = 30 * 60 * 1000;
 const DEFAULT_HZ = 250;           // the middle note if the voice check heard nothing
 let lastCenter = null;            // {hz, at}: the voice check runs once per visit
 export function resetVoiceCheck() { lastCenter = null; }
+// The voice check is shared with Colour by Voice: one check a visit serves both games.
+export function rememberedCenter() { return lastCenter && Date.now() - lastCenter.at < REUSE_MS ? lastCenter.hz : null; }
+export function rememberCenter(hz) { lastCenter = { hz, at: Date.now() }; }
 
 // Where the brush goes for a pitch: the middle note is half way up; range semitones higher is the top.
 export function heightForPitch(hz, centerHz, range) {

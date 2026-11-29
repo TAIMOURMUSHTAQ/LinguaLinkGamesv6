@@ -9,12 +9,12 @@ import { getProgress, isUnlocked, currentLevel, totalStars, clearProgress, STICK
 import { describe, perRound, formatDuration, progressByLevel } from "./kit/report.js";
 import { preload, onLoadProgress, isLoaded, warmEngine } from "./kit/vision.js";
 import { warmVad } from "./kit/vad.js";
-import { warmWords } from "./kit/words.js";
+import { warmScorer } from "./kit/wordscore.js";
 import { W, H } from "./kit/draw.js";
 import { VOICE_GAMES, usePatient, isAutomatic, players, activePlayer, addPlayer, choosePlayer, AVATARS,
   getVoice, warmupDone, refreshDue, forgetVoice, profileAgeDays } from "./kit/voiceprofile.js";
 
-const VERSION = "6.6.0";
+const VERSION = "6.8.0";
 const cfg = getConfig();
 let runner = null;
 let GAMES = [], byId = {};
@@ -24,7 +24,7 @@ let currentMap = null;
 const $ = (sel) => document.querySelector(sel);
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[ch]));
 const SENSE = { mic: "🎤", "mic-optional": "🎤", face: "📷", hands: "📷", pose: "📷" };
-const MAP_DECO = { breeze: ["☁️", "🎈", "☁️", "🌤️"], glide: ["☁️", "🐦", "🌅", "☁️"], pitch: ["🎨", "🖌️", "🌈", "🎵"], mouth: ["🫧", "🐠", "🫧", "🐚"], firefly: ["✨", "🌙", "✨", "🌾"], garden: ["🌼", "🦋", "🌷", "🐝"], letters: ["🅰️", "✏️", "🔤", "🌈"], numbers: ["1️⃣", "✋", "🔢", "⭐"], balance: ["⚖️", "🍎", "🧺", "🍐"], body: ["🦒", "🦩", "🐸", "🐘"] };
+const MAP_DECO = { breeze: ["☁️", "🎈", "☁️", "🌤️"], glide: ["☁️", "🐦", "🌅", "☁️"], pitch: ["🎨", "🖌️", "🌈", "🎵"], shapes: ["🖍️", "🏠", "⭐", "🎨"], mouth: ["🫧", "🐠", "🫧", "🐚"], firefly: ["✨", "🌙", "✨", "🌾"], garden: ["🌼", "🦋", "🌷", "🐝"], letters: ["🅰️", "✏️", "🔤", "🌈"], numbers: ["1️⃣", "✋", "🔢", "⭐"], balance: ["⚖️", "🍎", "🧺", "🍐"], body: ["🦒", "🦩", "🐸", "🐘"] };
 // Positions of the levels on the map (percent of the stage): the classic path for 5 levels, and a
 // zig-zag trail for games with more (Air Letters has 10).
 const NODE_POS = [[8, 78], [28, 38], [50, 70], [72, 30], [92, 62]];
@@ -208,8 +208,8 @@ function openMap(id, { push = true } = {}) {
   if (!g) return;
   if (runner) { runner.destroy(); runner = null; }
   currentMap = id;
-  // Word Garden (English): start loading the on-device word checker now, so it is ready by the first word
-  if (id === "garden" && cfg.mode !== "touch" && cfg.gardenLang !== "ur") warmWords();
+  // Word Garden (English): start loading the on-device sound check now, so it is ready by the first word
+  if (id === "garden" && cfg.mode !== "touch" && cfg.gardenLang !== "ur") warmScorer("en");
   const p = getProgress();
   const map = $("#map");
   map.style.setProperty("--game", g.color);

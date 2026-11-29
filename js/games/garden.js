@@ -5,20 +5,23 @@
 // sound: "Game's mix" (many sounds, mixed) or one sound chosen from the list. Levels: the sound at the
 // start, in the middle, at the end, all three, then a big mix (kit/wordgarden.js).
 // Two ways to play, chosen on the level card:
-// - "Game listens": the browser's speech recogniser (kit/speech.js) checks each attempt: on the
-//   device when possible, online only if a grown-up allows it. A match blooms a flower and moves on;
-//   otherwise the child is asked to try again or go to the next word, up to 3 tries. If the check is
-//   not ready, a grown-up chooses what to do. If no check can run here, the game notices that the
-//   child spoke and moves on unless an adult taps "Try again". An adult can always override.
+// - "Game listens": the sound check (kit/wordscore.js) listens to each try, on the device: did the
+//   child say the word with its sound, or a near miss ("tat" for "cat")? Right: a flower blooms.
+//   A clear near miss: "it sounded like tat", try again (up to 3 tries); a grown-up can say it was
+//   right after all. Unsure: a grown-up decides that word (Clear or Try again). While the check loads
+//   (the first visit downloads it), the grown-up checks, and the screen says so with how far it is.
+//   If it cannot run here: Moonshine (kit/words.js), then the browser's own recogniser (kit/speech.js;
+//   online only if a grown-up allows it), then the grown-up. Urdu: the sound check runs only if an
+//   Urdu model has been added (models/README.md), else the grown-up checks.
 // - "Grown-up checks": the adult taps "Said it", then Clear or Try again. Touch mode always plays so.
 // The last attempt is kept in memory for "Listen back" and never uploaded.
-// The automatic check tells whether the word was recognisable, not whether each sound was right,
-// so every item records how it was judged (auto, voice or adult).
+// Every item records how it was judged (auto or adult) and, for the sound check, what it sounded like.
 import { W, H, sky, label, lumi, rr, rng, clamp, ring } from "../kit/draw.js";
 import { sun, cloudLayer, butterflies, bee, flowerRow, motes, rays, spring } from "../kit/scene.js";
 import { speakWord } from "../kit/audio.js";
 import { hasRecogniser, localStatus, WordListener, judgeAlternatives } from "../kit/speech.js";
 import { ModelListener, loadWords, blobTo16k } from "../kit/words.js";
+import { ScoreListener, loadScorer, hasScorer, scoreProgress, markUrdu } from "../kit/wordscore.js";
 import { GARDEN_LEVELS, gardenItems, soundsFor, isSound, nearMiss, normaliseUrdu, editDistance, urduLetterSound } from "../kit/wordgarden.js";
 import { load, save } from "../kit/storage.js";
 import { t as tr } from "../kit/i18n.js";
@@ -40,6 +43,7 @@ const NOTE_SEC = 2;             // "Good try! Next word" after the last try
 const NO_RESULT_SEC = 6;        // the child spoke but the recogniser returned no words (online results can be slow)
 const FINISH_AFTER_SEC = 1.2;   // silence after the word: the recogniser is asked to finish (it keeps what it heard)
 const SILENT_MODEL_SEC = 10;    // nothing said for this long: the game says the word once
+const SOUND_FINISH_SEC = 0.7;   // the sound check: silence after the word before it is checked
 
 export function plainWord(word) {
   return String(word).replace(/[[\]]/g, "");
@@ -288,7 +292,12 @@ const def = {
       // How attempts are judged: "auto" (speech recogniser), "voice" (the game hears the child speak
       // and moves on unless an adult steps in), "adult". "pending" while finding out.
       checkBy: wantsAuto ? "pending" : "adult",
-      checker: null,       // "local" | "online" when checkBy is "auto"
+      checker: null,       // "sound" | "model" | "local" | "online" when checkBy is "auto"
+      ready: null,         // the on-device check that has finished loading: "sound" | "model"
+      loading: null,       // {p: 0..1} while the on-device check downloads
+      problem: null,       // why the on-device check could not run here (for the grown-ups' report)
+      swaps: [],           // [{item, sounded_like}] clear near misses heard by the sound check
+      overridable: false,  // the last try was judged a near miss: a grown-up may say it was right
       checkFailed: false,  // the recogniser stopped working during this session
       everHeard: false,    // the recogniser has returned words, so it works here
       noWords: 0,          // the child spoke but no words came back, before everHeard
@@ -298,6 +307,7 @@ const def = {
     };
     g.items = items;       // this play's words (read by tests and the session report)
     let listener = null;
+    g.listenerNow = () => listener;   // for tests and diagnosis
     // Adaptive cueing (the standard cueing hierarchy):
     //   easier after 2 misses in a row: the word is said aloud first (+1), then also 4 tries instead of 3 (+2)
     //   harder after 3 first-try clears in a row: no letter highlight (-1), then picture only (-2)
@@ -330,8 +340,14 @@ const def = {
       if (retrying) list.push({ id: "again", kind: "tap", tone: "go", label: "↻ " + ctx.t("tryAgain"), onTap: () => { if (g.state === "retry") toListen(); } });
       if (g.checkBy === "auto") {
         // The game checks by itself: no "Correct" button, so the word only counts when the game hears
-        // it. (A grown-up who wants to judge the words chooses "Grown-up checks" on the level card.)
+        // it. After a near miss a grown-up can say it was right after all (the check can be wrong).
         list.push(...listenBack());
+        if (g.overridable) list.push({ id: "wasright", kind: "tap", label: "✓ " + ctx.t("wasRight"), onTap: () => {
+          if (g.state !== "listen" && g.state !== "retry") return;
+          ctx.event("adult_override", { item: plainWord(cur().word), was: "near_miss" });
+          g.attempts = Math.max(0, g.attempts - 1);
+          record("clear", "adult");
+        } });
       } else {
         list.push({ id: "said", kind: "tap", tone: "go", label: ctx.t("saidIt"), onTap: () => toCheck(false) });
       }
@@ -356,7 +372,10 @@ const def = {
     const toListen = () => {
       g.state = "listen"; g.stateT = 0; g.heard = false; g.voicedFor = 0; g.silentFor = 0; g.quietT = 0; g.periodicT = 0;
       g.recSound = false;  // this attempt: did any sound reach the recogniser (over all its listens)?
-      if (g.modelReady && g.checker !== "model" && wantsAuto) { useModel(); return; }
+      g.unsure = false;
+      // where this try's voice began (kept if the child is speaking right now)
+      if (!(sensors && ctx.mic.voiced)) g.onset = null;
+      if (g.ready && g.checker !== g.ready && wantsAuto) { useReady(); return; }
       setListenControls();
       modelIfHelped();
       if (g.checkBy === "auto" && listener && !listener.running && !listener.broken && !ctx.mic.selfSound) listener.start();
@@ -367,7 +386,7 @@ const def = {
     const toCheck = async (auto) => {
       if (g.state !== "listen") return;
       // the word checker became ready while this word was being said: listen again, now with the checker
-      if (g.modelReady && g.checkBy === "voice" && wantsAuto) { ctx.event("word_check_ready_relisten", {}); useModel(); return; }
+      if (g.ready && g.checkBy === "voice" && wantsAuto) { ctx.event("word_check_ready_relisten", {}); useReady(); return; }
       g.state = "check"; g.stateT = 0;
       await stopRec();
       if (g.state !== "check") return;
@@ -429,21 +448,68 @@ const def = {
     // began, so the first sound is not cut), or from the recorded try.
     const useModel = () => {
       listener && listener.stop();
-      g.checkBy = "auto"; g.checker = "model"; g.setup = null;
+      g.checkBy = "auto"; g.checker = "model"; g.setup = null; g.loading = null;
       listener = new ModelListener({
         onHeard,
         onEmpty: () => { if (g.state === "listen") { g.heard = false; g.voicedFor = 0; g.silentFor = 0; ctx.event("word_unclear", {}); } },
         mark: () => (ctx.mic.vadReady ? Math.max(0, ctx.mic.vad.position() - 4800) : null),
-        getAudio: async (from) => {
-          // at most the last 4 s: one word, without earlier sounds
-          if (from != null && ctx.mic.vadReady) return ctx.mic.vad.audioFrom(Math.max(from, ctx.mic.vad.position() - 16000 * 4));
-          await stopRec();
-          return g.lastBlob ? blobTo16k(g.lastBlob, ctx.mic.ctx) : null;
-        },
+        getAudio: audioOf,
       });
       ctx.event("word_check", { mode: "model" });
       if (g.state === "setup" || g.state === "listen") toListen();
     };
+    // The sound check (kit/wordscore.js): right, a clear near miss, or unsure (a grown-up decides).
+    const audioOf = async (from) => {
+      // From half a second before the voice began (the first sound of "tat" is short and quiet, and
+      // cutting it off turns "tat" into "at"), never from the game's own voice saying the word, and at
+      // most the last 4 s: one word, without earlier sounds.
+      if (from != null && ctx.mic.vadReady) {
+        const pos = ctx.mic.vad.position();
+        let start = g.onset != null ? Math.min(from, g.onset - 8000) : from;
+        start = Math.max(start, g.selfEnd != null ? g.selfEnd + 1600 : 0, pos - 16000 * 4, 0);
+        return ctx.mic.vad.audioFrom(start);
+      }
+      await stopRec();
+      return g.lastBlob ? blobTo16k(g.lastBlob, ctx.mic.ctx) : null;
+    };
+    const onScored = async (r) => {
+      if (g.state !== "listen") return;
+      const it = cur();
+      if (!r.error) { g.everHeard = true; g.noWords = 0; }
+      ctx.event("auto_check", { item: plainWord(it.word), attempt: g.attempts + 1, check: "sound", decision: r.decision, heard: r.heard || "", sounded_like: r.swapped || null, lead: r.lead ?? null, fit: r.fit_per_letter ?? null, ms: r.ms ?? null, error: r.error || null });
+      listener && listener.stop();
+      await stopRec();
+      if (g.state !== "listen" || cur() !== it) return;
+      g.overridable = false;
+      if (r.decision === "pass") { record("clear", "auto"); return; }
+      if (r.decision === "miss") {
+        g.lastHeard = r.swapped || "";
+        if (r.swapped) g.swaps.push({ item: plainWord(it.word), sounded_like: r.swapped });
+        g.overridable = true;
+        autoMiss();
+        return;
+      }
+      // unsure (or the check failed on this try): a grown-up decides this word
+      g.state = "check"; g.stateT = 0; g.unsure = true;
+      ctx.event("attempt", { item: plainWord(it.word), attempt: g.attempts + 1, voice_detected: g.heard, detected_by: "microphone", unsure: true });
+      setCheckControls();
+    };
+    const useScorer = () => {
+      listener && listener.stop();
+      g.checkBy = "auto"; g.checker = "sound"; g.setup = null; g.loading = null;
+      listener = new ScoreListener({
+        lang,
+        item: () => { const it = cur(); return { word: lang === "ur" ? markUrdu(plainWord(it.word), it.sound, it.position) : it.word, sound: it.sound || (sound !== "all" ? sound : null) }; },
+        mark: () => (ctx.mic.vadReady ? Math.max(0, ctx.mic.vad.position() - 4800) : null),
+        getAudio: audioOf,
+        onEmpty: () => { if (g.state === "listen") { g.heard = false; g.voicedFor = 0; g.silentFor = 0; ctx.event("word_unclear", {}); } },
+        onScored,
+      });
+      ctx.event("word_check", { mode: "sound" });
+      if (g.state === "setup" || g.state === "listen") toListen();
+    };
+    const useReady = () => (g.ready === "sound" ? useScorer() : useModel());
+
     const toVoice = (reason) => {
       listener && listener.stop();
       g.checkBy = "voice"; g.checker = null; g.setup = null; g.checkFailed = !!reason;
@@ -470,6 +536,8 @@ const def = {
       const wasLocal = g.checker === "local";
       ctx.event("word_check_failed", { mode: g.checker, reason });
       listener && listener.stop();
+      // an on-device check that stopped working is not used again this level
+      if (g.checker === "sound" || g.checker === "model") { g.ready = null; g.problem = g.problem || reason; }
       if (wasLocal && canOnline()) {
         if (ctx.config.onlineSpeech) useChecker("online");
         else toSetup({ failed: true, online: true });
@@ -481,7 +549,9 @@ const def = {
       listener && listener.stop();
       stopRec();
       const it = cur();
-      g.results.push({ item: plainWord(it.word), sound: it.sound || null, position: it.position || null, attempts: g.attempts + (result === "clear" || result === "said" ? 1 : 0), result, judged_by: by, voice_detected: g.heard, cue: cueName(g.adaptive.step) });
+      const swap = g.swaps.filter((x) => x.item === plainWord(it.word)).map((x) => x.sounded_like);
+      g.results.push({ item: plainWord(it.word), sound: it.sound || null, position: it.position || null, attempts: g.attempts + (result === "clear" || result === "said" ? 1 : 0), result, judged_by: by, voice_detected: g.heard, cue: cueName(g.adaptive.step), ...(swap.length ? { sounded_like: swap } : {}) });
+      g.overridable = false; g.unsure = false;
       if (result === "clear" && g.attempts === 0) g.adaptive.success(ctx.time);
       ctx.event("item_result", { item: plainWord(it.word), result, judged_by: by, attempts: g.attempts + (result === "clear" || result === "said" ? 1 : 0) });
       if (result === "clear" || result === "said") {
@@ -520,19 +590,37 @@ const def = {
         modelIfHelped();
         return;
       }
-      if (lang !== "ur") {
-        // English: the on-device word checker (Moonshine). While it loads, the grown-up checks; once it
-        // is ready it takes over at the next listen. If it cannot load here, the browser's checks run.
+      // The on-device sound check. While it loads, the grown-up checks (and the screen shows how far it
+      // is); once it is ready it takes over at the next listen.
+      const ready = (kind) => {
+        if (g.done || g.destroyed) return;
+        g.ready = kind; g.loading = null;
+        if (kind === "model") g.modelReady = true;
+        // waiting for a grown-up because the check was not ready yet: listen again, now with the check
+        if (g.state === "check" && g.checkBy === "voice" && !g.unsure) { g.state = "listen"; useReady(); }
+        else if (["setup", "listen"].includes(g.state) && !(g.heard && g.voicedFor > 0)) useReady();
+      };
+      const why = (e) => String((e && e.message) || e).slice(0, 80);
+      // English only: Moonshine (a word recogniser) if the sound check cannot run here
+      const moonshine = () => {
+        g.loading = { p: 0 };
+        loadWords((p) => { if (g.loading) g.loading.p = p; }).then(() => ready("model"))
+          .catch((e) => { ctx.event("word_model_failed", { reason: why(e) }); g.problem = g.problem || why(e); g.loading = null; if (!g.done && !g.destroyed) browserChecks(); });
+      };
+      const soundCheck = () => {
         toVoice();
-        loadWords().then(() => {
+        g.loading = { p: scoreProgress(lang) };
+        loadScorer(lang, (p) => { if (g.loading) g.loading.p = p; }).then(() => ready("sound")).catch((e) => {
+          ctx.event("word_check_failed", { mode: "sound", reason: why(e) });
+          g.problem = why(e); g.loading = null;
           if (g.done || g.destroyed) return;
-          g.modelReady = true;
-          // waiting for a grown-up because the checker was not ready yet: listen again, now with the checker
-          if (g.state === "check" && g.checkBy === "voice") { g.state = "listen"; useModel(); }
-          else if (["setup", "listen"].includes(g.state) && !(g.heard && g.voicedFor > 0)) useModel();
-        }).catch((e) => { ctx.event("word_model_failed", { reason: String((e && e.message) || e).slice(0, 80) }); if (!g.done && !g.destroyed) browserChecks(); });
-        return;
-      }
+          if (lang === "en") moonshine(); else browserChecks();
+        });
+      };
+      if (lang === "en") { soundCheck(); return; }
+      // Urdu: the sound check only if an Urdu model has been added, else as before
+      toVoice();
+      if (await hasScorer(lang)) { if (!g.done && !g.destroyed) soundCheck(); return; }
       await browserChecks();
     };
     g.destroy = () => { g.destroyed = true; listener && listener.stop(); g.timers.forEach(clearTimeout); try { g.rec && g.rec.state !== "inactive" && g.rec.stop(); } catch {} if (g.clipUrl) try { URL.revokeObjectURL(g.clipUrl); } catch {} };
@@ -545,7 +633,9 @@ const def = {
       if (g.state === "retry" && g.stateT >= RETRY_SEC) toListen();
       // voice checking (no word check on this device) waits for the grown-up: the game never moves on by itself
       if (g.state !== "listen" || !sensors) return;
-      if (ctx.mic.selfSound) { if (listener && listener.running) listener.stop(); g.quietT = 0; return; }
+      const vpos = ctx.mic.vadReady ? ctx.mic.vad.position() : null;
+      if (ctx.mic.selfSound) { if (vpos != null) g.selfEnd = vpos; if (listener && listener.running) listener.stop(); g.quietT = 0; return; }
+      if (ctx.mic.voiced && g.onset == null && vpos != null) g.onset = vpos;
       g.quietT += dt;
       if (g.checkBy === "auto") {
         listener.watch();
@@ -562,10 +652,10 @@ const def = {
         if (!g.heard) g.voicedFor = Math.max(0, g.voicedFor - dt);
         if (g.heard && g.checkBy === "voice" && g.silentFor > 0.6) toCheck(true);
         // the word is over: ask the recogniser to finish, keeping what it heard
-        if (g.heard && g.checkBy === "auto" && g.silentFor > FINISH_AFTER_SEC && listener && listener.running) listener.finish();
+        if (g.heard && g.checkBy === "auto" && g.silentFor > (g.checker === "sound" ? SOUND_FINISH_SEC : FINISH_AFTER_SEC) && listener && listener.running) listener.finish();
         // The child spoke but no words came back. Once the recogniser has proved it works, that
         // counts as a try. Before that it may be the recogniser's fault, so the child is not marked down.
-        if (g.heard && g.checkBy === "auto" && g.silentFor > NO_RESULT_SEC) {
+        if (g.heard && g.checkBy === "auto" && g.silentFor > NO_RESULT_SEC && !(listener && listener.busy)) {
           const deaf = !g.recSound && !listener.heardSound;
           ctx.event("auto_check", { item: plainWord(cur().word), attempt: g.attempts + 1, heard: "", ok: false, recogniser_heard_sound: !deaf });
           listener.stop(); stopRec();
@@ -608,14 +698,15 @@ const def = {
       const voiced = sensors && ctx.mic.voiced && !ctx.mic.selfSound;
       const msg = g.state === "bloom" ? ctx.t("youSaidIt")
         : g.state === "retry" ? ctx.t(g.lastHeard ? "notQuite" : "didntCatch")
-        : g.state === "check" ? ctx.t("adultCheck")
+        : g.state === "check" ? ctx.t(g.unsure ? "unsureCheck" : "adultCheck")
         : g.noteT > 0 ? ctx.t("goodTryNext")
         : !sensors || (g.checkBy === "adult" && !voiced) ? ctx.t("sayWordTap")
         : voiced ? ctx.t("listening")
-        : g.heard && g.checkBy === "auto" ? ctx.t("checking")
+        : g.heard && g.checkBy === "auto" ? ctx.t("checking").replace(/[.…]+$/, "") + ".".repeat(1 + (Math.floor(ctx.time * 3) % 3))
         : ctx.t("sayWord");
       if (g.state !== "end") label(c, msg, 640, 38, { size: 30, color: "#2b2d42", shadow: false });
-      if (g.state === "retry" && g.lastHeard) label(c, ctx.t("heardWord", { heard: g.lastHeard }), 640, 490, { size: 26, color: "#2b2d42", shadow: false, weight: 600 });
+      // what was heard: the near miss for the sound check ("it sounded like tat"), the words for a recogniser
+      if (g.state === "retry" && g.lastHeard) label(c, g.checker === "sound" ? ctx.t("soundedLike", { w: g.lastHeard }) : ctx.t("heardWord", { heard: g.lastHeard }), 640, 490, { size: 26, color: "#2b2d42", shadow: false, weight: 600 });
       if (sensors && g.state === "listen") {
         const lv = ctx.mic.level01;
         c.fillStyle = "rgba(43,45,66,0.15)"; rr(c, 1010, 380, 100, 16, 8); c.fill();
@@ -623,9 +714,10 @@ const def = {
       }
       // how words are being checked, for the adult
       if (sensors && g.checkBy !== "pending") {
-        const how = g.checkBy === "auto" ? ctx.t(g.checker === "local" ? "wc_local" : "wc_online")
+        const how = g.loading ? ctx.t("wc_loading", { p: Math.round(clamp(g.loading.p || 0, 0, 0.99) * 100) })
+          : g.checkBy === "auto" ? ctx.t(g.checker === "online" ? "wc_online" : g.checker === "sound" ? "wc_sound" : "wc_local")
           : g.checkBy === "adult" ? ctx.t("wc_adult")
-          : ctx.t(g.checkFailed ? "wc_failed" : "wc_voice");
+          : ctx.t(g.checkFailed || g.problem ? "wc_failed" : "wc_voice");
         label(c, how, 640, 704, { size: 17, color: "#2b2d42", shadow: false, weight: 500 });
       }
     };
@@ -656,7 +748,9 @@ const def = {
           variant: wantsAuto ? "auto" : "adult",
           // how the session was checked: "auto" (speech recogniser), "voice" or "adult"
           judged_by: g.checkBy === "pending" ? "voice" : g.checkBy,
-          word_check: g.checker,            // "local" | "online" | null
+          word_check: g.checker,            // "sound" | "model" | "local" | "online" | null
+          word_check_problem: g.problem,    // why the on-device check could not run, if it could not
+          sounded_like: g.swaps,            // clear near misses: [{item, sounded_like}]
           judged_auto: by("auto"),
           judged_adult: by("adult"),
           items: g.results,

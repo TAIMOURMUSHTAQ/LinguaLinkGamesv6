@@ -3,7 +3,10 @@
 // Every pose is held until the ring fills: 5, 10, 15, 20 and 25 seconds, level by level. Higher levels
 // ask for bigger movements, standing balance, and finally a mixed routine. A pose counts as soon as
 // it is made, keeps counting through small wobbles, and a camera glitch does not reset the hold.
-// Sensor mode: camera body tracking (on the device, the child stands back so the whole body shows).
+// Sensor mode: camera body tracking (on the device). The feet are never needed: levels 1 to 3 need the
+// player from the hands (reaching up) down to the hips, levels 4 and 5 down to the knees. So a tall
+// grown-up does not have to stand far back. When they do stand back, the camera zooms in on them, and
+// it keeps following the same person when someone walks past behind them (kit/vision.js).
 // Touch mode: a grown-up taps "Done" when the child makes the pose, with no time limit.
 import { W, H, sky, hills, label, ring, clamp, rr, vignette, emoji, glow } from "../kit/draw.js";
 import { measureBody, moveAmount, scoreBody, baseFrom } from "../kit/body.js";
@@ -29,6 +32,34 @@ export const LEVELS = [
   { name: "Flamingo Balance", goal: "Stand on one leg like a flamingo. Try each side. 20 seconds each. 4 poses.", seq: ["standLeft", "standRight"], reps: 4, hold: 20, holdEnd: 20, need: 1, settings: { moves: ["standLeft", "standRight"], reps: 4, hold_sec: 20 } },
   { name: "Animal Parade", goal: "All the animals in a mixed routine. 25 seconds each. 6 poses.", seq: ["reach", "squat", "wings", "standLeft", "leanRight", "standRight"], reps: 6, hold: 25, holdEnd: 25, need: 1.1, settings: { moves: "all", reps: 6, hold_sec: 25 } },
 ];
+
+// The parts of the body each pose is measured from (besides the shoulders and hips).
+export const NEEDS = { reach: "hands", wings: "hands", leanLeft: null, leanRight: null, squat: null, standLeft: "knees", standRight: "knees" };
+// What has to be in the picture for a level: "knees" when any pose needs the knees, else "hips".
+export function framingFor(level) { return level.seq.some((m) => NEEDS[m] === "knees") ? "knees" : "hips"; }
+// What the player should change so the camera sees a pose: null when it can, else "seeHands" or "seeKnees".
+export function missingFor(move, m) {
+  if (!m) return null;
+  if (NEEDS[move] === "hands" && (m.lWristUp == null || m.rWristUp == null)) return "seeHands";
+  if (NEEDS[move] === "knees" && (move === "standLeft" ? m.lKneeDrop == null : m.rKneeDrop == null)) return "seeKnees";
+  return null;
+}
+
+// Buddy is drawn the same size, in the middle of the screen, however near or far the player stands:
+// the scale comes from the player's shoulders and body, and follows them softly.
+export function buddyView(pose, prev, k = 0.08) {
+  if (!pose || !pose.present || !pose.points || pose.points.length < 25) return prev;
+  const P = pose.points, a = pose.aspect || 4 / 3;
+  if (![11, 12, 23, 24].every((i) => P[i] && P[i].v >= 0.4)) return prev;
+  const sx = (P[11].x + P[12].x) / 2, sy = (P[11].y + P[12].y) / 2, hx = (P[23].x + P[24].x) / 2, hy = (P[23].y + P[24].y) / 2;
+  const sw = Math.hypot((P[11].x - P[12].x) * a, P[11].y - P[12].y), torso = Math.hypot((sx - hx) * a, sy - hy);
+  const unit = Math.max(sw, torso / 1.5);
+  if (!(unit > 0.01)) return prev;
+  const sc = clamp(105 / unit, 300, 3000);
+  const want = { sc, ox: W / 2 - (hx - 0.5) * sc * a, oy: 404 - (hy - 0.5) * sc, a };
+  if (!prev) return want;
+  return { sc: prev.sc + (want.sc - prev.sc) * k, ox: prev.ox + (want.ox - prev.ox) * k, oy: prev.oy + (want.oy - prev.oy) * k, a };
+}
 
 const GRACE = 0.5;   // seconds a pose may drop out (a wobble, a blink of the camera) without losing any hold
 
@@ -78,12 +109,14 @@ const def = {
   touchLabel: "A grown-up taps Done when the child makes the pose",
   skills: ["Big moves", "Balance", "Stretching", "Following along"],
   howTo: [
-    ["🧍", "Stand back until the camera can see all of you, from head to feet."],
+    ["🧍", "Stand back until the camera can see your hands up high and your hips. Your feet do not need to show."],
     ["🦒", "The card shows an animal pose. Buddy shows you how."],
     ["⏳", "Make the pose and hold it until the ring is full."],
     ["🎉", "Every pose you finish makes the animals cheer."],
   ],
   levels: LEVELS,
+  // what the start-up check asks the player to show
+  poseHint: (level) => (framingFor(level) === "knees" ? "standBackKnees" : "standBack"),
 
   drawPreview(c, li, t = 0) {
     drawScene(c, t, li);
@@ -152,6 +185,7 @@ const def = {
       }
       const m = measureBody(ctx.tracker.pose);
       g.seen = !!m;
+      g.missing = missingFor(move, m);
       if (!m) {
         // out of view: the clock stops, so the camera can never fail a child
         g.unseenT += dt;
@@ -184,7 +218,8 @@ const def = {
       const dt = Math.max(0, ctx.time - g.lastDraw); g.lastDraw = ctx.time;
       sparks.update(dt);
       // Buddy follows the child. In touch mode, or until the camera sees the child, Buddy shows the move.
-      const live = sensors ? jointsFromPose(ctx.tracker.pose, W / 2, 360, 680) : null;
+      if (sensors) g.view = buddyView(ctx.tracker.pose, g.view);
+      const live = sensors && g.view ? jointsFromPose(ctx.tracker.pose, g.view.ox, g.view.oy, g.view.sc, g.view.a) : null;
       if (live) g.joints = smoothJoints(g.joints, live, 0.65);
       const mood = inPose || g.state === "yay" ? "wow" : "happy";
       if (live && g.joints) {
@@ -226,7 +261,11 @@ const def = {
         c.beginPath(); c.arc(W / 2 - (seq.length - 1) * 16 + k * 32, 690, 10, 0, Math.PI * 2); c.fill();
       }
       vignette(c, 0.12);
-      if (sensors && !g.seen && g.state === "cue") label(c, ctx.t("standBack"), W / 2, 60, { size: 32 });
+      if (sensors && g.state === "cue" && (!g.seen || g.missing)) {
+        const msg = !g.seen ? ctx.t(def.poseHint(L)) : ctx.t(g.missing === "seeKnees" ? "bodySeeKnees" : "bodySeeHands");
+        c.save(); c.fillStyle = "rgba(43,45,66,0.78)"; rr(c, W / 2 - 330, 26, 660, 64, 32); c.fill(); c.restore();
+        label(c, msg, W / 2, 58, { size: 28, weight: 800 });
+      }
     };
 
     g.hud = () => ({ progress: `${ctx.t("reps")} ${g.results.filter((r) => r.done).length}/${seq.length}` });

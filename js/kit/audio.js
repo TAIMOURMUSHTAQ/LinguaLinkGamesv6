@@ -35,6 +35,7 @@ const PALETTES = {
   hub: { root: 392, scale: [0, 2, 4, 7, 9, 12, 14, 16], wave: "triangle", bpm: 92, pad: 196 },
   breeze: { root: 440, scale: [0, 2, 4, 7, 9, 12, 14, 16], wave: "sine", bpm: 84, pad: 220 },
   pitch: { root: 415, scale: [0, 2, 4, 7, 9, 12, 14, 16], wave: "sine", bpm: 80, pad: 208, sparkle: true },
+  shapes: { root: 392, scale: [0, 2, 4, 7, 9, 12, 14, 16], wave: "triangle", bpm: 84, pad: 196, sparkle: true },
   glide: { root: 494, scale: [0, 3, 5, 7, 10, 12, 15, 17], wave: "triangle", bpm: 100, pad: 247 },
   mouth: { root: 330, scale: [0, 2, 5, 7, 9, 12, 14, 17], wave: "sine", bpm: 76, pad: 165, bubbly: true },
   firefly: { root: 587, scale: [0, 2, 4, 7, 11, 12, 14, 19], wave: "sine", bpm: 70, pad: 147, sparkle: true },

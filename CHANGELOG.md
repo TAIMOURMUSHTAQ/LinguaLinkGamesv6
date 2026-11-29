@@ -1,5 +1,116 @@
 # Changelog
 
+## 6.8.0 (2026-11-29)
+
+### Word Garden checks the sound in each word
+Reported: with "Game listens" chosen, the game only showed the grown-up check and said "This browser
+cannot check words".
+- **Why it happened:** the word checker (Moonshine) was still loading. While it loads the grown-up
+  checks, which is intended, but the screen gave the wrong reason and showed no progress.
+- **The deeper problem:** a speech-to-text model writes the most likely real word, so it can "hear" cat
+  when a child says "tat". It hides exactly the mistakes the game is for.
+
+**The new sound check** (`js/kit/wordscore.js`) uses a letter model, wav2vec2-base-960h (Apache-2.0,
+4-bit, 85 MB, on the device). For each try it scores how well the recording fits the target word and
+how well it fits its near misses: the target sound swapped for the sounds children often use instead
+(fronting, stopping, gliding, lisping), or left out. "cat" is scored against "tat", "gat", "dat" and
+"at".
+- **Right:** a flower blooms.
+- **Clear near miss:** "Not quite. It sounded like 'tat'", then try again. A grown-up can tap **It was
+  right** if the check got it wrong.
+- **Unsure:** a grown-up decides that word with Clear or Try again. The check never guesses.
+- **"th" sounds:** the letter model is least sure of these, so for them the check never says try again
+  by itself.
+- **Words without a marked sound** (custom lists) pass only when they fit very closely.
+- **Results** record each near miss ("tat → cat"), and the report lists them.
+
+**How the check was tested:**
+- 41 words spoken by two text-to-speech voices, as recorded and made child-like, 168 cases in all
+  (`tests/e2e/out/score-probe.mjs`). It decided 132 rightly and 7 wrongly, and left 29 to the
+  grown-up.
+- One mistake was accepted: "thun" for "sun", which the model itself heard as "son".
+- It was then played through the game's real microphone path: "cat" blooms, and "tat" gets "it
+  sounded like tat".
+- The 8-bit version of the model was tried first and is not used: it missed most short words.
+
+**Microphone and speed:**
+- **The "t" at the start of a word was being lost.** The voice detector's resampler used a soft
+  filter that smeared short consonants. It now uses a proper low-pass filter (63-tap windowed sinc),
+  which also gives the voice detector cleaner sound.
+- **The audio window was too late.** A try is taken from half a second before the voice began, never
+  from the game's own voice. Cutting off the "t" had turned "tat" into "at", which can pass as "cat".
+- **The check runs in a background thread,** so the game stays smooth while a word is checked. It
+  falls back to the page if a browser cannot start the thread.
+- **The first check is fast.** The model makes one silent warm-up run while it loads, because its
+  first run is several times slower.
+
+**Loading and fallbacks:**
+- The model starts loading when Word Garden's map opens. While it loads, the screen says "Getting the
+  word check ready… 40% · a grown-up checks until then".
+- The service worker keeps the model, so only the first visit downloads it.
+- If the check cannot run on a device, Word Garden tries Moonshine, then the browser's recogniser, then
+  the grown-up. The reason is shown in the grown-ups' report.
+
+**Labels:**
+- An on-device check no longer says "online speech service", on screen or in the report.
+- "No automatic word check here" replaces "the game moves on when the child speaks": it never does.
+
+**Urdu:** Word Garden uses an Urdu sound check as soon as an Urdu letter model is added to
+`models/wav2vec2-urdu-ONNX/`. The suggested model is `kingabzpro/wav2vec2-60-Urdu-V8` (Apache-2.0).
+It has to be converted once on a computer that can run PyTorch; the steps are in `models/README.md`.
+Until it has been tried with children, it only says right or leaves the word to the grown-up.
+
+## 6.7.0 (2026-11-29)
+
+### Animal Moves for tall players
+Reported: a grown-up had to stand further and further back to fit in the picture. Far back, the
+tracking lost them, and people or things behind them could get in the way.
+- **No feet needed.** The poses never measured the feet. Levels 1 to 3 now ask only for the hands
+  reaching up and the hips. Levels 4 and 5 (flamingo) ask down to the knees. The start-up check, the
+  how-to and the on-screen message say exactly that. If one pose cannot see what it needs, the message
+  is "Step back a little so I can see your hands / knees".
+- **The camera zooms in on the player.** The body game asks for a 1280×720 camera picture. Once the
+  player is found, it looks only at the part of the picture around them, leaving room above for arms
+  reaching up and to the sides for arms out wide. It zooms in up to 2.5 times, so a player standing far
+  back is still tracked well. The camera preview shows the zoom as a dashed box.
+- **It follows one person.** Two people can be found. The game keeps the one it was already following,
+  and at first chooses the biggest, most central one. So someone walking past behind the child is
+  ignored, and the zoom crops out the background. After nearly a second with nobody seen, it looks at
+  the whole picture again.
+- **Focus and light.** Where the camera supports it, it is asked to keep focusing and adjusting to the
+  light by itself.
+- **Sizes.** Measurements are corrected for a wide (16:9) or upright camera picture, so every level
+  needs the same movement as before. Buddy is drawn the same size in the middle of the screen however
+  near or far the player stands.
+
+### New game: Colour by Voice
+A picture is coloured line by line with the voice. It is the eleventh game and a voice game, so Level 0
+(My Voice) comes first and its notes are used. Otherwise the game runs a short voice check, shared with
+Voice Painter. Like Voice Painter, the idea follows the target-line pitch displays used in voice work
+(SpeechViewer, Visi-Pitch): the child's pitch is shown on a meter against the part the line needs.
+- **Levels 1–3 (the way the line goes):**
+  - **up:** a high voice, held high;
+  - **across:** a steady voice, the same note;
+  - **down:** a low voice, held low.
+
+  The pictures are a road, a pole and a box; then a tent, a house and a boat; then a zigzag, a crown and
+  mountains, which need quick changes.
+- **Levels 4–5 (the height is the note):** the brush follows the line, so a sloping line is a slide of
+  the voice and a line across is one exact note. The pictures are a diamond, a house and a boat; then a
+  star, a castle and a fish.
+- **When a picture is done:** it fills with colour.
+- **No auto-advance:** a line waits for the voice. After 8 quiet seconds it is named again and made
+  easier. Only a grown-up's Skip passes it.
+- **Adaptive difficulty:** after slow lines, high and low need not go so far, a steady voice may wobble
+  more, and slides are wider. After quick lines in a row, it gets a little harder.
+- **Results:** lines coloured, the time on target, each kind of line, the voice range in Hz and
+  semitones, and lines skipped. The report sentences are in English and Urdu.
+
+### Fixed
+- **Result screen crash (from 6.6.0).** When a level finished, the result screen stopped with a script
+  error, in every game. The cause was that the "next" button's label was worked out before the Level 0
+  target it depends on. It was found by the new browser test, which plays a whole level to its end.
+
 ## 6.6.0 (2026-11-28)
 
 ### No game moves on by itself

@@ -8,7 +8,10 @@ const MIN_VIS = 0.35;
 // Numbers for one video frame, or null when the shoulders and hips cannot be seen.
 export function measureBody(pose) {
   if (!pose || !pose.present) return null;
-  const pt = (k) => pose.points[IDX[k]];
+  // x and y are each 0..1 of the picture, so a wide (16:9) camera picture squeezes x. Every measure
+  // below was set for a 4:3 picture, so x is stretched back to that shape.
+  const ax = (pose.aspect || 4 / 3) / (4 / 3);
+  const pt = (k) => { const p = pose.points[IDX[k]]; return p && ax !== 1 ? { x: p.x * ax, y: p.y, v: p.v } : p; };
   const seen = (k) => pt(k) && pt(k).v >= MIN_VIS;
   if (!["lShoulder", "rShoulder", "lHip", "rHip"].every(seen)) return null;
   const ls = pt("lShoulder"), rs = pt("rShoulder"), lh = pt("lHip"), rh = pt("rHip");
