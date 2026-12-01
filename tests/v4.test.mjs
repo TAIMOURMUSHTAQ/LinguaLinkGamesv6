@@ -770,17 +770,21 @@ test("Therapy progress: today against last time, and first against latest for ea
 
 test("All the games are complete in English and Urdu", () => {
   assert.deepEqual(GAMES.map((g) => g.id), GAME_IDS);
-  assert.equal(STICKER_TOTAL, GAMES.reduce((a, g) => a + g.levels.length, 0));
-  for (const g of GAMES) {
+  // Hold the Sound (6.9) is a therapist's exercise: 4 levels, no stars, stickers or how-to steps
+  const played = GAMES.filter((g) => !g.privateResults);
+  assert.equal(STICKER_TOTAL, played.reduce((a, g) => a + g.levels.length, 0));
+  for (const g of played) {
     assert.equal(g.levels.length, g.id === "letters" ? 10 : 5, g.id); assert.equal(STICKERS[g.id].length, g.levels.length, g.id);
     assert.equal(g.version, "6.0.0", g.id);
     assert.ok(g.howTo && g.howTo.length >= 3, `${g.id} has how-to-play steps`);
+  }
+  for (const g of GAMES) {
     assert.ok(!/therap|oral-motor|articulation|phonation|motor/i.test(g.focus + g.touchLabel + g.skills.join(" ")), `${g.id}: no therapy words`);
   }
   // every key a game asks for exists
   setLang("ur");
   for (const g of GAMES) for (const f of ["title", "focus", "input", "touch"]) assert.match(gameText(g, f), /[؀-ۿ]/, `${g.id}.${f}`);
-  for (const g of GAMES) for (let i = 0; i < g.levels.length; i++) for (const f of ["name", "goal"]) assert.match(levelText(g, i, f), /[؀-ۿ]/, `${g.id}.${i + 1}.${f}`);
+  for (const g of GAMES) for (let i = 0; i < g.levels.length; i++) for (const f of g.privateResults ? ["name"] : ["name", "goal"]) assert.match(levelText(g, i, f), /[؀-ۿ]/, `${g.id}.${i + 1}.${f}`);
   for (const g of GAMES) g.howTo.forEach((_, i) => assert.match(t(`${g.id}.howto.${i + 1}`), /[؀-ۿ]/, `${g.id}.howto.${i + 1}`));
   setLang("en");
   for (const k of ["snd_aah", "snd_eee", "snd_ehh", "snd_ooo", "snd_uuu"]) assert.ok(STRING_TABLES.en[k] && STRING_TABLES.ur[k], k);

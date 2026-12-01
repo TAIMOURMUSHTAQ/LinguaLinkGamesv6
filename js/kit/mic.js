@@ -3,7 +3,7 @@
 import { speakerBusy } from "./audio.js";
 import { Vad } from "./vad.js";
 import { fingerprint, meanPrint, matchTemplate, nearestTemplate, templateDistance, clearlyOtherByReference, referenceDistances } from "./vowelprint.js";
-import { VOWELS, voiceType, vowelDistances, nearestVowel, matchesVowel, clearVowel, humRatio, HUM_RATIO, directionFrom, formantsFrom, cleanSpectrum, bandEnergy, isHiss } from "./vowel.js";
+import { VOWELS, voiceType, vowelDistances, nearestVowel, matchesVowel, clearVowel, humRatio, HUM_RATIO, directionFrom, formantsFrom, cleanSpectrum, bandEnergy, isHiss, hissShape } from "./vowel.js";
 
 // ---------- pure helpers (unit tested) ----------
 export function rmsOf(buf) {
@@ -376,6 +376,8 @@ export class Mic {
     const thresh = this.speech ? this.softDb - 2 : this.softDb;
     this.speech = this.speechRise > thresh;
     this.hiss = this.speech && isHiss(clean, this.binHz);
+    // the hiss's shape, for telling "sss" from "shh" (Hold the Sound, module S)
+    this.hissShape = this.speech ? hissShape(clean, this.binHz) : null;
     // the fingerprint of a voiced sound (not a hiss), steadied over the last 3 frames
     const fp = this.speech && !this.hiss ? fingerprint(clean, this.binHz) : null;
     this.lastPrint = fp;

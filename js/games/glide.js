@@ -15,7 +15,6 @@ import { sun, cloudLayer, flock, motes, butterflies, twinkles, windStreaks, Spar
 import { VOWEL_HEIGHT } from "../kit/vowel.js";
 import { savedVowels, savedHum, rememberVowels, forgetVowels, savedPrints, rememberPrints, learnPrint, VOWEL_LETTER } from "../kit/vowelcheck.js";
 import { learnVowel } from "../kit/vowel.js";
-import { speakWord } from "../kit/audio.js";
 import { noteRound } from "../kit/voiceprofile.js";
 import { clampScore } from "../kit/results.js";
 
@@ -167,8 +166,8 @@ const def = {
     };
     if (sensors && saved && !checkSounds) ctx.event("voice_check_reused", {});
     g.learn = {};          // vowel -> {samples, voiceT} while it is being learnt
-    // say a ring's sound out loud ("Say O, ooo"), also when spoken instructions are off
-    const announce = (v) => { if (ctx.mode === "sensors") speakWord(ctx.t("sayLetter", { l: VOWEL_LETTER[v], s: ctx.t("snd_" + v) }), ctx.lang || "en"); };
+    // 6.9: a ring's sound is shown on the ring, never spoken (the therapist guides)
+    const announce = () => {};
     g.lastAnnounced = null;
     // Easier after 2 missed rings in a row: rings 18% taller, 12% slower, sound match looser, per step.
     // Harder after 5 hits in a row: rings 10% smaller, 10% faster, per step.

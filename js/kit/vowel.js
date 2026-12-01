@@ -289,6 +289,17 @@ export function bandEnergy(power, binHz, lo, hi) {
   return s;
 }
 
+// The shape of a hiss: how much stronger it is above 4 kHz than below (ratio), and the middle of its
+// energy between 1 and 9 kHz (centre, Hz). An "sss" sits high (about 5-8 kHz), a "shh" lower (about
+// 2.5-4.5 kHz), an "fff" or a breath is weak and flat.
+export function hissShape(clean, binHz) {
+  const ratio = bandEnergy(clean, binHz, 4000, 9000) / Math.max(bandEnergy(clean, binHz, 200, 4000), 1e-12);
+  let s = 0, w = 0;
+  const a = Math.floor(1000 / binHz), b = Math.min(clean.length - 1, Math.floor(9000 / binHz));
+  for (let i = a; i <= b; i++) { s += clean[i] * i * binHz; w += clean[i]; }
+  return { ratio, centre: w > 0 ? s / w : 0 };
+}
+
 // Is this a hiss ("sss", "shh", air)? Most of its energy is above the vowel range.
 export function isHiss(clean, binHz) {
   return bandEnergy(clean, binHz, 4000, 9000) > 1.5 * bandEnergy(clean, binHz, 200, 4000);

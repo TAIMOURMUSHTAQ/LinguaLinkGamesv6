@@ -3,18 +3,19 @@ import { getConfig, PREF_KEYS, prefersReducedMotion, GAME_IDS } from "./kit/conf
 import { soundsFor } from "./kit/wordgarden.js";
 import { save, load } from "./kit/storage.js";
 import { setLang, t, gameText, levelText, lang } from "./kit/i18n.js";
-import { setSoundEnabled, setMusicEnabled, setVoicePrompts, unlock, startMusic, stopMusic, sfx } from "./kit/audio.js";
+import { setSoundEnabled, setMusicEnabled, unlock, startMusic, stopMusic, sfx } from "./kit/audio.js";
 import { history, clearHistory, listenForAcks, flushOutbox } from "./kit/results.js";
 import { getProgress, isUnlocked, currentLevel, totalStars, clearProgress, STICKERS, STICKER_TOTAL } from "./kit/progress.js";
 import { describe, perRound, formatDuration, progressByLevel } from "./kit/report.js";
 import { preload, onLoadProgress, isLoaded, warmEngine } from "./kit/vision.js";
 import { warmVad } from "./kit/vad.js";
 import { warmScorer } from "./kit/wordscore.js";
+import { MODULES, offeredModules, currentModule, chooseModule, isLevelOpen, levelCounts, PRACTICES_TO_PASS } from "./kit/sustain.js";
 import { W, H } from "./kit/draw.js";
 import { VOICE_GAMES, usePatient, isAutomatic, players, activePlayer, addPlayer, choosePlayer, AVATARS,
   getVoice, warmupDone, refreshDue, forgetVoice, profileAgeDays } from "./kit/voiceprofile.js";
 
-const VERSION = "6.8.0";
+const VERSION = "6.9.0";
 const cfg = getConfig();
 let runner = null;
 let GAMES = [], byId = {};
@@ -24,7 +25,7 @@ let currentMap = null;
 const $ = (sel) => document.querySelector(sel);
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[ch]));
 const SENSE = { mic: "🎤", "mic-optional": "🎤", face: "📷", hands: "📷", pose: "📷" };
-const MAP_DECO = { breeze: ["☁️", "🎈", "☁️", "🌤️"], glide: ["☁️", "🐦", "🌅", "☁️"], pitch: ["🎨", "🖌️", "🌈", "🎵"], shapes: ["🖍️", "🏠", "⭐", "🎨"], mouth: ["🫧", "🐠", "🫧", "🐚"], firefly: ["✨", "🌙", "✨", "🌾"], garden: ["🌼", "🦋", "🌷", "🐝"], letters: ["🅰️", "✏️", "🔤", "🌈"], numbers: ["1️⃣", "✋", "🔢", "⭐"], balance: ["⚖️", "🍎", "🧺", "🍐"], body: ["🦒", "🦩", "🐸", "🐘"] };
+const MAP_DECO = { breeze: ["☁️", "🎈", "☁️", "🌤️"], glide: ["☁️", "🐦", "🌅", "☁️"], pitch: ["🎨", "🖌️", "🌈", "🎵"], shapes: ["🖍️", "🏠", "⭐", "🎨"], sustain: ["🎈", "🐝", "🌙", "🫧"], mouth: ["🫧", "🐠", "🫧", "🐚"], firefly: ["✨", "🌙", "✨", "🌾"], garden: ["🌼", "🦋", "🌷", "🐝"], letters: ["🅰️", "✏️", "🔤", "🌈"], numbers: ["1️⃣", "✋", "🔢", "⭐"], balance: ["⚖️", "🍎", "🧺", "🍐"], body: ["🦒", "🦩", "🐸", "🐘"] };
 // Positions of the levels on the map (percent of the stage): the classic path for 5 levels, and a
 // zig-zag trail for games with more (Air Letters has 10).
 const NODE_POS = [[8, 78], [28, 38], [50, 70], [72, 30], [92, 62]];
@@ -39,7 +40,6 @@ function applyPrefs() {
   setLang(cfg.lang);
   setSoundEnabled(cfg.sound);
   setMusicEnabled(cfg.music);
-  setVoicePrompts(cfg.voicePrompts);
   document.documentElement.classList.toggle("reduce-motion", prefersReducedMotion(cfg));
 }
 
@@ -218,7 +218,9 @@ function openMap(id, { push = true } = {}) {
   const warm = hasWarmup(id);                 // Level 0 (My Voice) comes first on the voice games
   const needWarm = warm && needsWarmup(id);
   const due = warm && !needWarm ? refreshDue() : null;
-  const cur = needWarm ? -1 : currentLevel(id, unlockOpts(), p);
+  const hold = id === "sustain";
+  const cur = needWarm ? -1 : hold ? sustainCurrent() : currentLevel(id, unlockOpts(), p);
+  renderModules(hold);
   const best = (p.games[id] && p.games[id].best) || zeros(g);
   const pos = nodePositions(g.levels.length + (warm ? 1 : 0));
   map.classList.toggle("many-levels", g.levels.length + (warm ? 1 : 0) > 5);
@@ -247,7 +249,7 @@ function openMap(id, { push = true } = {}) {
       ${i === cur ? `<span class="here" aria-hidden="true">⭐</span>` : ""}
       <span class="disc">${open ? i + 1 : "🔒"}</span>
       <span class="name">${esc(levelText(g, i, "name"))}</span>
-      <span class="nstars" aria-hidden="true">${[0, 1, 2].map((k) => `<span class="${k < s ? "on" : ""}">★</span>`).join("")}</span>
+      ${hold ? `<span class="nstars ndots" aria-hidden="true">${sustainDots(i)}</span>` : `<span class="nstars" aria-hidden="true">${[0, 1, 2].map((k) => `<span class="${k < s ? "on" : ""}">★</span>`).join("")}</span>`}
     </button>`;
   }).join("");
   if (rtl) $("#mapPathLine").setAttribute("transform", ""), $(".map-path").style.transform = "scaleX(-1)";
@@ -276,7 +278,37 @@ function openMap(id, { push = true } = {}) {
 // The voice games start with Level 0 when the device uses sensors; it is done once for all of them.
 const hasWarmup = (id) => VOICE_GAMES.includes(id) && cfg.mode !== "touch";
 const needsWarmup = (id) => hasWarmup(id) && !cfg.unlockAll && cfg.voiceStart !== false && !warmupDone();
-const isOpen = (id, li, p) => (li === 0 && needsWarmup(id) ? false : isUnlocked(id, li, unlockOpts(), p));
+const isOpen = (id, li, p) => (id === "sustain" ? isLevelOpen(currentModule(cfg), li, cfg)
+  : li === 0 && needsWarmup(id) ? false : isUnlocked(id, li, unlockOpts(), p));
+
+// ---------- Hold the Sound: the module choice on its map, and practice dots instead of stars ----------
+function sustainCurrent() {
+  const m = currentModule(cfg);
+  let li = 0;
+  for (let i = 1; i < 4; i++) if (isLevelOpen(m, i, cfg)) li = i;
+  return li;
+}
+function sustainDots(li) {
+  const n = Math.min(PRACTICES_TO_PASS, levelCounts(currentModule(cfg), li, cfg).ok);
+  return Array.from({ length: PRACTICES_TO_PASS }, (_, k) => `<span class="${k < n ? "on" : ""}">●</span>`).join("");
+}
+function renderModules(show) {
+  const box = $("#mapModules");
+  if (!box) return;
+  box.hidden = !show;
+  if (!show) { box.innerHTML = ""; return; }
+  const cur = currentModule(cfg), offered = offeredModules(cfg);
+  box.setAttribute("aria-label", t("sustainChoose"));
+  box.innerHTML = MODULES.filter((m) => offered.includes(m.id)).map((m) => `<button type="button" data-module="${m.id}" aria-pressed="${m.id === cur}" style="--game:${m.color}">
+      <span aria-hidden="true">${m.emoji}</span>${esc(m.letter)}<small>${esc(t("snd_" + m.sound))}</small></button>`).join("");
+  box.querySelectorAll("[data-module]").forEach((b) => b.addEventListener("click", () => {
+    sfx.tap();
+    // the therapist's module (embedded) is fixed; elsewhere the choice is remembered
+    if (cfg.sustainModule) return;
+    chooseModule(b.dataset.module);
+    openMap("sustain", { push: false });
+  }));
+}
 
 // Start Level 0, then go on to level `li` of game `id`. Played on its own, the device first asks who is playing.
 function startWarmup(id, li = 0) {
@@ -407,7 +439,7 @@ function notifyParentExit() {
 function openStickers() {
   const p = getProgress();
   $("#stCount").textContent = t("stickersCount", { n: p.stickers.length, m: STICKER_TOTAL });
-  $("#stGrid").innerHTML = GAMES.map((g) => STICKERS[g.id].map((e, i) => {
+  $("#stGrid").innerHTML = GAMES.filter((g) => STICKERS[g.id]).map((g) => STICKERS[g.id].map((e, i) => {
     const got = p.stickers.includes(`${g.id}:${i + 1}`);
     return `<div class="st ${got ? "got" : "no"}" style="--game:${g.color}" title="${esc(gameText(g, "title"))} · ${esc(levelText(g, i, "name"))}">${got ? e : e}<small>${i + 1}</small></div>`;
   }).join("")).join("");
@@ -584,7 +616,7 @@ function voiceProfileHtml() {
 function renderProgress() {
   const p = getProgress();
   const rows = history();
-  $("#panel-progress").innerHTML = `<h3>${esc(t("tabProgress"))}</h3>${voiceProfileHtml()}<div class="prog">${GAMES.map((g) => {
+  $("#panel-progress").innerHTML = `<h3>${esc(t("tabProgress"))}</h3>${voiceProfileHtml()}<div class="prog">${GAMES.filter((g) => !g.privateResults).map((g) => {
     const gp = p.games[g.id];
     const mine = rows.filter((r) => r.game === g.id);
     const scores = mine.slice(0, 10).map((r) => r.score).reverse();
@@ -604,7 +636,7 @@ function renderProgress() {
 }
 
 function renderPick() {
-  $("#panel-levels").innerHTML = `<h3>${esc(t("tabLevels"))}</h3><div class="pick">${GAMES.map((g) => `
+  $("#panel-levels").innerHTML = `<h3>${esc(t("tabLevels"))}</h3><div class="pick">${GAMES.filter((g) => !g.privateResults).map((g) => `
     <div class="pick-row" style="--game:${g.color}"><h4>${esc(gameText(g, "title"))}</h4><div class="pick-btns">${g.levels.map((lv, i) =>
       `<button type="button" data-game="${g.id}" data-level="${i}"><i>${i + 1}</i><span>${esc(levelText(g, i, "name"))}</span></button>`).join("")}</div></div>`).join("")}</div>`;
   $("#panel-levels").querySelectorAll("button[data-game]").forEach((b) => b.addEventListener("click", () => {
@@ -625,7 +657,6 @@ function fillSettings() {
   $("#setAccent").value = cfg.gardenAccent || "en-US";
   $("#setSound").checked = !!cfg.sound;
   $("#setMusic").checked = !!cfg.music;
-  $("#setVoice").checked = !!cfg.voicePrompts;
   $("#setCam").checked = cfg.showCamera !== false;
   $("#setOnlineSpeech").checked = !!cfg.onlineSpeech;
   $("#setAdaptive").checked = cfg.adaptive !== false;
@@ -644,7 +675,6 @@ function saveSettings(e) {
   cfg.gardenAccent = $("#setAccent").value;
   cfg.sound = $("#setSound").checked;
   cfg.music = $("#setMusic").checked;
-  cfg.voicePrompts = $("#setVoice").checked;
   cfg.showCamera = $("#setCam").checked;
   cfg.onlineSpeech = $("#setOnlineSpeech").checked;
   cfg.adaptive = $("#setAdaptive").checked;

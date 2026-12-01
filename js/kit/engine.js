@@ -5,10 +5,10 @@
 // game), the start-up stops there, the camera or microphone is released, and nothing is saved.
 import { W, H, Particles, label, lumi, clamp, ease } from "./draw.js";
 import { rays } from "./scene.js";
-import { sfx, unlock, say, stopSpeech, startMusic, stopMusic } from "./audio.js";
+import { sfx, unlock, stopSpeech, startMusic, stopMusic } from "./audio.js";
 import { Mic } from "./mic.js";
 import { Tracker, isLoaded } from "./vision.js";
-import { t, lang, gameText, levelText, praise, howToText } from "./i18n.js";
+import { t, lang, gameText, levelText, praise } from "./i18n.js";
 import { buildResult, emitResult, starsFor, suggestionFor, adjustSuggestion } from "./results.js";
 import { recordResult } from "./progress.js";
 import { describe, therapyChange } from "./report.js";
@@ -148,7 +148,9 @@ export class Runner {
     const def = this.def, li = this.levelIndex;
     const shown = li + (def.levelBase ?? 1);          // Level 0 (My Voice) has levelBase 0
     this.els.title.textContent = gameText(def, "title");
-    this.els.levelLabel.textContent = `${t("level")} ${shown} · ${levelText(def, li, "name")}`;
+    // a game may name its level itself (Hold the Sound: the module and the hold, "A · 5 seconds")
+    const levelName = def.levelTitle ? def.levelTitle(this.config, li, levelText(def, li, "name")) : levelText(def, li, "name");
+    this.els.levelLabel.textContent = `${t("level")} ${shown} · ${levelName}`;
     this.els.progress.textContent = "";
     this.els.timer.textContent = "";
     this.els.controls.innerHTML = "";
@@ -158,21 +160,18 @@ export class Runner {
     this._drawIdle();
     startMusic(def.id);
     const sensorLabel = gameText(def, "input");
+    // def.voiceOnly: a game played only with the voice (no touch controls). In touch mode its card
+    // says it needs the microphone and offers no Start.
+    const blocked = def.voiceOnly && this.config.mode === "touch";
     const controls = this.config.mode === "touch" ? gameText(def, "touch")
-      : this.config.mode === "auto" ? t("controlsAuto", { sensor: sensorLabel }) : sensorLabel;
-    // How to play: shown at the start of every game, in a few short steps with pictures.
-    const steps = howToText(def);
-    const howTo = steps.length ? `<div class="ov-howto"><h3>${esc(t("howToPlay"))}</h3><ol>${steps.map(([icon, text]) => `<li><span class="h-icon" aria-hidden="true">${icon}</span><span>${esc(text)}</span></li>`).join("")}</ol></div>` : "";
+      : this.config.mode === "auto" && !def.voiceOnly ? t("controlsAuto", { sensor: sensorLabel }) : sensorLabel;
+    // 6.9: no "How to play" steps and no goal text on the card: the therapist guides the patient.
     this._overlay(`
-      <div class="ov-card ov-intro" style="--game:${def.color}">
+      <div class="ov-card ov-intro plain" style="--game:${def.color}">
         <div class="ov-badge" aria-hidden="true">${shown}</div>
         <p class="ov-eyebrow">${esc(def.levelBase === 0 ? t("v0_eyebrow") : t("levelOf", { n: shown, m: def.levels.length }))}</p>
-        <h2>${esc(levelText(def, li, "name"))}</h2>
+        <h2>${esc(levelName)}</h2>
         <div class="ov-cols">
-          <div class="ov-col">
-            <p class="ov-goal">${esc(levelText(def, li, "goal"))}</p>
-            ${howTo}
-          </div>
           <div class="ov-col">
             <ul class="ov-meta">
               <li><span>${esc(t("controls"))}</span>${esc(controls)}</li>
@@ -180,12 +179,14 @@ export class Runner {
             ${this._optionsHtml()}
             ${this._variantHtml()}
             <p class="ov-note">${esc(def.id !== "garden" ? t("privacy") : this.config.onlineSpeech && !this.config.onlineLocked ? t("privacyOnline") : t("privacyGarden"))}</p>
-            <div class="ov-actions"><button class="btn btn-primary btn-big" data-act="start">${esc(t("start"))}</button>
-            <button class="btn btn-ghost" data-act="exit">${esc(t("backToMap"))}</button></div>
+            <div class="ov-actions">${blocked ? "" : `<button class="btn btn-primary btn-big" data-act="start">${esc(t("start"))}</button>`}
+            <button class="btn ${blocked ? "btn-primary btn-big" : "btn-ghost"}" data-act="exit">${esc(t("backToMap"))}</button></div>
+            ${def.recheckVoice && this.config.mode !== "touch" ? `<button class="linkish" type="button" data-act="recheck">🎤 ${esc(t("recheckVoice"))}</button>` : ""}
           </div>
         </div>
       </div>`);
-    this._wire({ start: () => this._start(), exit: () => this.exit() });
+    // "Check my voice again": a new voice check for this game (another player, or a wrong middle note)
+    this._wire({ start: () => this._start(), exit: () => this.exit(), recheck: () => { this.config.recalibrate = true; this._start(); } });
     this.els.overlay.querySelectorAll("[data-variant]").forEach((b) => b.addEventListener("click", () => {
       sfx.tap();
       this.variant = b.dataset.variant;
@@ -206,7 +207,7 @@ export class Runner {
       if (this.def.onCardOption) this.def.onCardOption(this.config, key, sel.value);
       this.begin();
     }));
-    setTimeout(() => { const b = this.els.overlay.querySelector("[data-act=start]"); b && b.focus(); }, 30);
+    setTimeout(() => { const b = this.els.overlay.querySelector("[data-act=start]") || this.els.overlay.querySelector("[data-act=exit]"); b && b.focus(); }, 30);
   }
 
   // A game may offer its own choices on the level card: def.cardOptions(config) -> [{key, label,
@@ -239,6 +240,7 @@ export class Runner {
 
   async _start() {
     if (this.state !== "intro") return;
+    if (this.def.voiceOnly && this.config.mode === "touch") return;
     unlock();
     sfx.tick();
     this.state = "loading";
@@ -277,6 +279,15 @@ export class Runner {
       }
     }
     if (this.closed) { this._stopSensors(); return; }
+    // a voice-only game does not fall back to touch: it says the microphone is needed, with Try again
+    if (!sensorOk && this.def.voiceOnly) {
+      this._overlay(`<div class="ov-card ov-loading"><div class="ov-lumi" aria-hidden="true"><span></span></div>
+        <h2>${esc(t("micNeededTitle"))}</h2><p class="ov-goal">${esc(t("micNeeded"))}</p>
+        <div class="ov-actions"><button class="btn btn-primary btn-big" data-act="retry">${esc(t("tryAgain"))}</button>
+        <button class="btn btn-ghost" data-act="exit">${esc(t("backToMap"))}</button></div></div>`);
+      this._wire({ retry: () => { this.state = "intro"; this._start(); }, exit: () => this.exit() });
+      return;
+    }
     this.mode = sensorOk ? "sensors" : "touch";
     if (!sensorOk && this.config.mode !== "touch") this._toast(t(failMsg));
     this.state = "calibrate";
@@ -418,7 +429,8 @@ export class Runner {
       get time() { return self.playTime || 0; },
       // scenery time: stands still when "Less movement on screen" is on
       get anim() { return self.reduced ? 0 : self.playTime || 0; },
-      say: (key, vars) => say(t(key, vars), lang()),
+      // 6.9: games never speak instructions (the therapist guides); the call is kept so games need no change
+      say: () => {},
       // A varied word of praise, shown on screen. It is not spoken: mid-game speech interrupts
       // the child and blocks the microphone.
       praise: (x = W / 2, y = 560, color) => { const p = praise(); this.fx.text(p, x, y, color); return p; },
@@ -437,6 +449,7 @@ export class Runner {
       }),
     };
     this.game = this.def.create(this.ctx);
+    this.config.recalibrate = false;   // a voice recheck is for this one game
   }
 
   async _countdown() {
@@ -573,7 +586,8 @@ export class Runner {
     const tag = ad && ad.enabled && ad.step !== 0 ? ` · ${t(ad.step > 0 ? "easierTag" : "harderTag")}` : "";
     this.els.progress.textContent = (h.progress || "") + tag;
     const s = Math.floor(this.playTime);
-    this.els.timer.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+    // a game with private results shows the patient no numbers, not even the clock
+    this.els.timer.textContent = this.def.privateResults ? "" : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
   }
 
   togglePause() {
@@ -612,6 +626,9 @@ export class Runner {
     });
     this.lastResult = result;
     this._stopSensors();
+    // A game with private results (Hold the Sound): sent to the therapist only, never kept in the
+    // device's history or shown to the patient; the patient gets pictures and practice dots.
+    if (this.def.privateResults) { this._privateCard(result); return; }
     // Record and send in the background; the result screen appears straight away.
     const gained = this.def.noProgress ? {} : recordResult(result);
     this.delivery = emitResult(result, this.config, (d) => { this.delivery = d; this._showDelivery(); });
@@ -622,7 +639,6 @@ export class Runner {
     const settle = () => { if (this.closed) return; this.fx.update(1 / 60); this._drawFrame(); if (this.fx.list.length || this.fx.texts.length || this.fx.rings.length) requestAnimationFrame(settle); };
     requestAnimationFrame(settle);
     startMusic(this.def.id);
-    say(result.stars === 3 ? t("greatJob") : result.stars >= 1 ? t("wellDone") : t("keepGoing"), lang());
 
     const head = result.stars === 3 ? t("greatJob") : result.stars >= 1 ? t("wellDone") : t("keepGoing");
     const sug = this.def.noProgress ? t(r.metrics && r.metrics.sounds_learnt ? "v0_saved" : "v0_notSaved")
@@ -670,6 +686,38 @@ export class Runner {
       again: () => this.onNavigate(this.def.id, this.levelIndex),
       exit: () => this.exit(),
       report: () => { const id = result.result_id; this.exit(); this.onReport && this.onReport(id); },
+    });
+    setTimeout(() => { const b = this.els.overlay.querySelector(".ov-actions .btn"); b && b.focus(); }, 60);
+  }
+
+  _privateCard(result) {
+    emitResult(result, this.config, () => {}, { local: false });
+    const card = this.game.patientCard ? this.game.patientCard() : { emoji: "⭐", done: 0, need: 3 };
+    if (result.completed) { sfx.levelUp(); this.fx.confetti(60); } else sfx.soft();
+    const settle = () => { if (this.closed) return; this.fx.update(1 / 60); this._drawFrame(); if (this.fx.list.length || this.fx.texts.length || this.fx.rings.length) requestAnimationFrame(settle); };
+    requestAnimationFrame(settle);
+    startMusic(this.def.id);
+    const nextIndex = this.levelIndex + 1;
+    const hasNext = nextIndex < this.def.levels.length && this.canPlayLevel(this.def.id, nextIndex);
+    const dots = Array.from({ length: card.need }, (_, i) => `<span class="${i < card.done ? "on" : ""}">●</span>`).join("");
+    // ?debug=1 (testing only, never given to patients): the data sent to the therapist
+    const debug = this.config.debug ? `<details><summary>debug: result sent to the therapist</summary><pre>${esc(JSON.stringify({ ...result, events: undefined }, null, 2))}</pre></details>` : "";
+    this._overlay(`
+      <div class="ov-card ov-result ov-hold" style="--game:${this.def.color}">
+        <div class="hold-pic" aria-hidden="true">${result.completed ? card.emoji : "🌱"}</div>
+        <h2>${esc(result.completed ? t("greatJob") : t("sustainGoodTry"))}</h2>
+        <div class="hold-dots" role="img" aria-label="${esc(t("sustainDots", { n: Math.min(card.done, card.need), m: card.need }))}">${dots}</div>
+        <div class="ov-actions">
+          ${hasNext && card.done >= card.need ? `<button class="btn btn-primary btn-big" data-act="next">${esc(t("nextLevel"))}</button>` : ""}
+          <button class="btn ${hasNext && card.done >= card.need ? "btn-ghost" : "btn-primary btn-big"}" data-act="again">${esc(t("playAgain"))}</button>
+          <button class="btn btn-ghost" data-act="exit">${esc(t("backToMap"))}</button>
+        </div>
+        ${debug}
+      </div>`);
+    this._wire({
+      next: () => this.onNavigate(this.def.id, nextIndex),
+      again: () => this.onNavigate(this.def.id, this.levelIndex),
+      exit: () => this.exit(),
     });
     setTimeout(() => { const b = this.els.overlay.querySelector(".ov-actions .btn"); b && b.focus(); }, 60);
   }

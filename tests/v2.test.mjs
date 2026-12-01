@@ -134,7 +134,7 @@ test("H5: every English string and every game text has an Urdu version", () => {
   setLang("ur");
   for (const g of GAMES) {
     for (const f of ["title", "focus", "input", "touch"]) assert.notEqual(gameText(g, f), { title: g.title, focus: g.focus, input: g.inputLabel, touch: g.touchLabel }[f], `${g.id}.${f}`);
-    for (let i = 0; i < 5; i++) for (const f of ["name", "goal"]) assert.notEqual(levelText(g, i, f), g.levels[i][f], `${g.id}.${i + 1}.${f}`);
+    for (let i = 0; i < g.levels.length && i < 5; i++) for (const f of g.privateResults ? ["name"] : ["name", "goal"]) assert.notEqual(levelText(g, i, f), g.levels[i][f], `${g.id}.${i + 1}.${f}`);
   }
   assert.equal(t("tryOf", { n: 2, m: 3 }), "کوشش 2 از 3");
   setLang("en");

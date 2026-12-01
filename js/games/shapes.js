@@ -10,10 +10,21 @@
 // quicker changes (zigzags) in between.
 // Like Voice Painter, the voice is measured against the child's own voice: their Level 0 (My Voice)
 // profile, else a short "aaah" voice check, which the two games share. Loudness does not matter.
+// The middle note must be the voice of whoever is playing now (a man's voice is about an octave below
+// a woman's), so:
+//   - "high" and "low" (levels 1 to 3) mean moving from where the voice is: a line going up asks for
+//     a rise above the note of the line before (when that note was low) or above the middle note,
+//     and a line going down for a fall below it. The move must be held for a moment (HOLD).
+//   - A new voice: when the middle note came from earlier (this visit, or a Level 0 profile), the
+//     first seconds of voice are compared with what the line asks; a voice far from it (a different
+//     player) gets a new "aaah" check at once.
+//   - No guessed middle note: if the check heard no clear voice, the first moment of colouring sets it.
+//   - Pitches more than an octave from the middle note (other voices, noise) are not used.
+// The speech detector (Silero) is not used here: it does not count held vowels or hums as speech.
 // The game never moves on by itself: a line waits for the voice, is named again after a quiet
 // moment and made a little easier, and only a grown-up's Skip passes it.
-// Sensor mode: microphone pitch (on the device, nothing is recorded). Touch mode: drag up and down,
-// the brush colours while the finger is down. Arrow keys work too.
+// Voice only: microphone pitch (on the device, nothing is recorded). There are no touch or key
+// controls (def.voiceOnly): in touch mode the card says the microphone is needed.
 import { W, H, sky, label, clamp, lerp, glow, star, vignette, rr, emoji } from "../kit/draw.js";
 import { motes, twinkles } from "../kit/scene.js";
 import { clampScore } from "../kit/results.js";
@@ -53,9 +64,9 @@ function starPoints() {
 // range. steady: for "way", how much a steady voice may wobble, in semitones. tol: for "height", how
 // close to the line counts, as a part of the picture's height.
 export const LEVELS = [
-  { name: "Lines and Boxes", goal: "A road, a pole and a box. Up is a high voice, across is a steady voice, down is a low voice.", shapes: ["road", "pole", "box"], rule: "way", sec: 1.6, range: 4, band: 0.35, steady: 1.3, tol: 0.18, settings: { shapes: ["road", "pole", "box"], rule: "way", line_sec: 1.6, range_semitones: 4 } },
-  { name: "Little House", goal: "A tent, a house and a boat, with sloping lines too.", shapes: ["tent", "house", "boat"], rule: "way", sec: 2, range: 4.5, band: 0.38, steady: 1.1, tol: 0.17, settings: { shapes: ["tent", "house", "boat"], rule: "way", line_sec: 2, range_semitones: 4.5 } },
-  { name: "Zigzags", goal: "A zigzag, a crown and mountains: quick changes between high and low.", shapes: ["zigzag", "crown", "mountains"], rule: "way", sec: 1.3, range: 5, band: 0.4, steady: 1, tol: 0.16, settings: { shapes: ["zigzag", "crown", "mountains"], rule: "way", line_sec: 1.3, range_semitones: 5 } },
+  { name: "Lines and Boxes", goal: "A road, a pole and a box. Up is a high voice, across is a steady voice, down is a low voice.", shapes: ["road", "pole", "box"], rule: "way", sec: 1.6, range: 4, rise: 2, band: 0.35, steady: 1.3, tol: 0.18, settings: { shapes: ["road", "pole", "box"], rule: "way", line_sec: 1.6, range_semitones: 4, rise_semitones: 2 } },
+  { name: "Little House", goal: "A tent, a house and a boat, with sloping lines too.", shapes: ["tent", "house", "boat"], rule: "way", sec: 2, range: 4.5, rise: 2, band: 0.38, steady: 1.1, tol: 0.17, settings: { shapes: ["tent", "house", "boat"], rule: "way", line_sec: 2, range_semitones: 4.5, rise_semitones: 2 } },
+  { name: "Zigzags", goal: "A zigzag, a crown and mountains: quick changes between high and low.", shapes: ["zigzag", "crown", "mountains"], rule: "way", sec: 1.3, range: 5, rise: 2, band: 0.4, steady: 1, tol: 0.16, settings: { shapes: ["zigzag", "crown", "mountains"], rule: "way", line_sec: 1.3, range_semitones: 5, rise_semitones: 2 } },
   { name: "Voice Slides", goal: "Now the height of the line is your note: slide your voice along a diamond, a house and a boat.", shapes: ["diamond", "house", "boat"], rule: "height", sec: 2.2, range: 5, band: 0.4, steady: 1, tol: 0.17, settings: { shapes: ["diamond", "house", "boat"], rule: "height", line_sec: 2.2, range_semitones: 5 } },
   { name: "Big Pictures", goal: "A star, a castle and a fish, following every line with your note.", shapes: ["star", "castle", "fish"], rule: "height", sec: 2, range: 6, band: 0.4, steady: 0.9, tol: 0.13, settings: { shapes: ["star", "castle", "fish"], rule: "height", line_sec: 2, range_semitones: 6 } },
 ];
@@ -85,12 +96,16 @@ export function lineSeconds(line, sec) {
 }
 
 // Is the voice right for the line? st: the voice in semitones from the middle note. u: how far along
-// the line the brush is (0..1). ref: for a steady line, the note the voice started on.
+// the line the brush is (0..1). ref: for a steady line, the note the voice started on. base: for a
+// line up or down, the note to move from (see moveBase); rise: how far, in semitones (else range x band).
+// Whatever the move, a high voice is always at least a little above the middle note (LEAST_ST), and a
+// low voice a little below it: coming back to the middle note after a low line is not "high".
 // Returns {ok, dir}: dir +1 the voice should go higher, -1 lower, 0 it is right (or just steadier).
-export function voiceFits(line, st, { range, band, steady, tol, ref = null, u = 0 }) {
+export function voiceFits(line, st, { range, band, steady, tol, ref = null, u = 0, base = 0, rise = null }) {
+  const need = rise ?? range * band;
   switch (line.kind) {
-    case "high": return st >= range * band ? { ok: true, dir: 0 } : { ok: false, dir: 1 };
-    case "low": return st <= -range * band ? { ok: true, dir: 0 } : { ok: false, dir: -1 };
+    case "high": return st >= Math.max(base + need, Math.min(need, LEAST_ST)) ? { ok: true, dir: 0 } : { ok: false, dir: 1 };
+    case "low": return st <= Math.min(base - need, -Math.min(need, LEAST_ST)) ? { ok: true, dir: 0 } : { ok: false, dir: -1 };
     case "steady": return ref == null || Math.abs(st - ref) <= steady ? { ok: true, dir: 0 } : { ok: false, dir: 0 };
     default: {
       const y = lerp(line.a[1], line.b[1], u);
@@ -98,6 +113,33 @@ export function voiceFits(line, st, { range, band, steady, tol, ref = null, u = 
       return Math.abs(st - want) <= tol * 2 * range ? { ok: true, dir: 0 } : { ok: false, dir: want > st ? 1 : -1 };
     }
   }
+}
+
+export const LEAST_ST = 0.75;
+
+// The note a line up or down moves from: the note of the line before when it was on the way (a line
+// up after a low line rises from that low note), else the middle note. last: the note the voice held
+// on the line before (null: none, or it was skipped).
+export function moveBase(kind, last) {
+  if (last == null) return 0;
+  return kind === "high" ? Math.min(last, 0) : kind === "low" ? Math.max(last, 0) : 0;
+}
+
+// What a line expects of the voice, in semitones from the middle note, for telling a different voice:
+// a line up a little above the middle, down a little below, across on it, a slide at its height.
+export function expectedNote(line, range, u = 0) {
+  if (line.kind === "high") return 2;
+  if (line.kind === "low") return -2;
+  if (line.kind === "steady") return 0;
+  return (lerp(line.a[1], line.b[1], u) - 0.5) * 2 * range;
+}
+// A different voice: the first seconds of voice sit far from what the lines asked (semitones). A man
+// on a woman's middle note is about 12 below; a child's big "mouse" voice is rarely 6 above the ask.
+export const NEW_VOICE_ST = 6, NEW_VOICE_SEC = 2;
+export function isNewVoice(offsets) {
+  if (offsets.length < 10) return false;
+  const s = [...offsets].sort((a, b) => a - b);
+  return Math.abs(s[s.length >> 1]) > NEW_VOICE_ST;
 }
 
 // The score: every line counts (a skipped line counts nothing), and so does how much of the voice
@@ -109,6 +151,9 @@ export function scoreShapes(coloured, total, onTarget) {
 const CHECK_SEC = 5, CHECK_MIN = 10;
 const DEFAULT_HZ = 250;
 const GRACE = 0.15;     // a reading that slips for a moment does not stop the brush
+const HOLD = 0.3;       // a line up or down colours once the high or low voice is held this long
+const FAR_ST = 12;      // pitches further than an octave from the middle note are not this voice
+const FROM_PLAY_SEC = 1.2;   // with no voice check: seconds of voice that set the middle note
 const REMIND_SEC = 8;
 
 // The picture area on screen, and the voice meter on the left
@@ -167,7 +212,9 @@ const def = {
   input: "mic",
   mic: { pitch: true, onDb: 8, offDb: 5, pitchSmooth: 4 },
   inputLabel: "Microphone (the voice colours each line)",
-  touchLabel: "Drag up and down on the screen, or use the arrow keys",
+  recheckVoice: true,
+  touchLabel: "This game is played only with the voice. In Grown-ups, set controls to Automatic or Sensors.",
+  voiceOnly: true,
   skills: ["High and low voice", "Keeping the voice steady", "Sliding the voice up and down"],
   howTo: [
     ["🎤", "First say “aaah” in your own voice, unless your voice is already known."],
@@ -197,7 +244,12 @@ const def = {
       phase: sensors && !known && !plan ? "check" : "ready",
       phaseT: 0,
       center: known || (plan ? plan.center : DEFAULT_HZ),
-      checkHz: [], checkTries: 0,
+      centerFrom: known ? "remembered" : plan ? "profile" : sensors ? "check" : "none",
+      checkHz: [], checkTries: 0, recheck: false, rechecks: 0,
+      // a new voice: checked over the first seconds of voice when the middle note came from earlier
+      guard: !!(sensors && (known || plan)), guardOff: [], guardT: 0,
+      fromPlay: null,     // [{hz, exp}] while the first voice sets the middle note (no check result)
+      last: null, noteSum: 0, noteN: 0, okRun: 0, farT: 0,
       pic: 0, lines: [], line: 0, u: 0, lineT: 0,
       st: null, on: false, ok: false, dir: 0, okAt: -9, ref: null, offT: 0,
       track: new PitchTrack(), pushT: 0, quietRun: 0,
@@ -207,7 +259,7 @@ const def = {
       shapesDone: [],     // [{id, coloured, total}]
       revealT: 0,
       range: plan ? plan.range : L.range, baseRange: plan ? plan.range : L.range,
-      band: L.band, steady: L.steady, tol: L.tol,
+      band: L.band, rise: L.rise ?? L.range * L.band, steady: L.steady, tol: L.tol,
     };
     if (known) ctx.event("voice_check_reused", { center_hz: Math.round(g.center) });
     if (plan) ctx.event("voice_profile_used", { center_hz: Math.round(plan.center), range_semitones: Math.round(plan.range * 10) / 10 });
@@ -216,6 +268,7 @@ const def = {
     g.adaptive = ctx.makeAdaptive({ upAfter: 3, downAfter: 2 });
     const retune = () => {
       g.band = g.adaptive.scale(L.band, -0.25, 0.1);
+      g.rise = g.adaptive.scale(L.rise ?? L.range * L.band, -0.25, 0.1);
       g.steady = g.adaptive.scale(L.steady, 0.3, -0.15);
       g.tol = g.adaptive.scale(L.tol, 0.25, -0.12);
       g.range = g.adaptive.scale(g.baseRange, -0.1, 0);
@@ -228,6 +281,7 @@ const def = {
 
     const startShape = () => {
       g.phase = "ready"; g.phaseT = 0; g.lines = linesOf(shape(), L.rule); g.line = 0; g.u = 0; g.lineT = 0; g.ref = null;
+      g.last = null; g.noteSum = 0; g.noteN = 0; g.okRun = 0;
       ctx.say("shapeReady", { p: name(shapeId()) });
     };
     const nextLine = (skipped) => {
@@ -241,6 +295,8 @@ const def = {
         ctx.fx.burst(px(ln.b), py(ln.b), { n: 14, speed: 200, colors: [KIND[ln.kind].color, "#fff", "#ffd43b"] });
       } else { g.adaptive.miss(ctx.time); ctx.sfx.soft(); }
       retune();
+      g.last = !skipped && g.noteN ? g.noteSum / g.noteN : null;
+      g.noteSum = 0; g.noteN = 0; g.okRun = 0;
       g.line++; g.u = 0; g.lineT = 0; g.ref = null; g.remindT = 0; g.track.reset();
       if (g.line >= g.lines.length) {
         const coloured = g.log.filter((r) => r.shape === shapeId() && !r.skipped).length;
@@ -253,7 +309,6 @@ const def = {
     };
 
     ctx.setControls([{ id: "skip", kind: "tap", label: ctx.t("skip"), onTap: () => { if (g.phase === "paint") nextLine(true); } }]);
-    g.onPointer = (type, x, y) => { if (ctx.mode === "touch" && (type === "down" || ctx.pointer.down)) g.touchH = clamp((MY1 - y) / (MY1 - MY0), 0, 1); };
     g.start = () => { if (g.phase === "check") ctx.say("pitchCheck"); else startShape(); };
 
     g.update = (dt) => {
@@ -264,20 +319,24 @@ const def = {
         if (mic && mic.selfSound) { g.phaseT -= dt; return; }
         if (mic && mic.periodic && mic.steadyVoice && mic.pitchHz) g.checkHz.push(mic.pitchHz);
         if (g.phaseT > CHECK_SEC || g.checkHz.length >= CHECK_MIN * 3) {
+          // after a new-voice check the picture goes on where it was
+          const goOn = () => { if (g.recheck) { g.recheck = false; g.phase = "ready"; g.phaseT = 0; g.track.reset(); g.okRun = 0; } else startShape(); };
           if (g.checkHz.length >= CHECK_MIN) {
             const s = [...g.checkHz].sort((a, b) => a - b);
             g.center = s[Math.floor(s.length / 2)];
+            g.centerFrom = g.recheck ? "new_voice_check" : "check";
             rememberCenter(g.center);
-            ctx.event("voice_check", { center_hz: Math.round(g.center), samples: g.checkHz.length });
+            ctx.event("voice_check", { center_hz: Math.round(g.center), samples: g.checkHz.length, new_voice: g.recheck || undefined });
             ctx.sfx.success();
-            startShape();
+            goOn();
           } else if (g.checkTries === 0) {
             g.checkTries = 1; g.checkHz = []; g.phaseT = 0; ctx.sfx.soft(); ctx.say("calAgain");
             ctx.event("voice_check_retry", {});
           } else {
-            // still no clear voice: a usual middle note, as Voice Painter does
-            ctx.event("voice_check", { center_hz: DEFAULT_HZ, samples: g.checkHz.length, standard: true });
-            startShape();
+            // still no clear voice: no guessed note; the first moment of colouring sets it
+            ctx.event("voice_check", { samples: g.checkHz.length, from_play: true });
+            g.fromPlay = []; g.centerFrom = "first_voice";
+            goOn();
           }
         }
         return;
@@ -295,12 +354,42 @@ const def = {
       // ---- colouring ----
       g.playT += dt;
       let st = null;
+      const ln0 = cur();
       if (sensors) {
         const voice = (mic.voiced || mic.speech) && !mic.selfSound;
-        if (voice && mic.periodic && mic.pitchHz) {
+        let hz = voice && mic.periodic ? mic.pitchHz : null;
+        // no voice check result: the first moment of voice sets the middle note (as if on the line's ask)
+        if (hz && g.fromPlay) {
+          g.fromPlay.push({ hz, exp: expectedNote(ln0, g.range, g.u) });
+          if (g.fromPlay.length >= FROM_PLAY_SEC * 30) {
+            const c = g.fromPlay.map((p) => p.hz / Math.pow(2, p.exp / 12)).sort((a, b) => a - b);
+            g.center = c[c.length >> 1]; g.fromPlay = null; g.track.reset();
+            rememberCenter(g.center);
+            ctx.event("voice_center_from_play", { center_hz: Math.round(g.center) });
+          }
+          hz = null;
+        }
+        // a new voice: the first seconds of voice, against what the lines ask
+        if (hz && g.guard) {
+          g.guardOff.push(12 * Math.log2(hz / g.center) - expectedNote(ln0, g.range, g.u));
+          if ((g.guardT += dt) >= NEW_VOICE_SEC) {
+            const off = [...g.guardOff].sort((a, b) => a - b)[g.guardOff.length >> 1];
+            g.guard = false;
+            if (isNewVoice(g.guardOff)) {
+              ctx.event("new_voice", { center_hz: Math.round(g.center), off_semitones: Math.round(off * 10) / 10 });
+              g.rechecks++; g.recheck = true; g.phase = "check"; g.phaseT = 0; g.checkHz = []; g.checkTries = 0;
+              g.on = false; g.ok = false; g.st = null;
+              ctx.sfx.soft(); ctx.say("voiceNewCheck");
+              return;
+            }
+          }
+        }
+        // further than an octave from the middle note: another voice or a noise, not used
+        if (hz && !g.guard && Math.abs(12 * Math.log2(hz / g.center)) > FAR_ST) { g.farT += dt; hz = null; }
+        if (hz) {
           g.quietRun = 0;
           g.pushT += dt;
-          if (g.pushT >= 0.045 || g.track.est == null) { g.pushT = 0; g.track.push(12 * Math.log2(mic.pitchHz / g.center)); }
+          if (g.pushT >= 0.045 || g.track.est == null) { g.pushT = 0; g.track.push(12 * Math.log2(hz / g.center)); }
           st = g.track.est;
           if (st != null) {
             const hz = g.center * Math.pow(2, st / 12);
@@ -308,14 +397,9 @@ const def = {
             g.highHz = g.highHz == null ? hz : Math.max(g.highHz, hz);
           }
         } else {
-          if (voice) g.whisperT += dt;
+          if (voice && !g.fromPlay) g.whisperT += dt;
           g.quietRun += dt; if (g.quietRun > 0.35) { g.track.reset(); g.ref = null; }
         }
-      } else {
-        if (ctx.keys.has("ArrowUp")) g.touchH = clamp((g.touchH ?? 0.5) + dt * 0.8, 0, 1);
-        if (ctx.keys.has("ArrowDown")) g.touchH = clamp((g.touchH ?? 0.5) - dt * 0.8, 0, 1);
-        const on = ctx.pointer.down || ctx.keys.has("ArrowUp") || ctx.keys.has("ArrowDown") || ctx.keys.has(" ") || ctx.keys.has("ArrowRight");
-        if (on) st = ((g.touchH ?? 0.5) - 0.5) * 2 * g.range;
       }
       g.st = st; g.on = st != null;
       const ln = cur();
@@ -328,13 +412,17 @@ const def = {
           else if (Math.abs(st - g.ref) <= g.steady) { g.ref += (st - g.ref) * 0.03; g.offT = 0; }
           else if ((g.offT += dt) > 0.4) { g.ref = st; g.offT = 0; }
         }
-        const fit = voiceFits(ln, st, { range: g.range, band: g.band, steady: g.steady, tol: g.tol, ref: g.ref, u: g.u });
+        const way = ln.kind === "high" || ln.kind === "low";
+        const fit = voiceFits(ln, st, { range: g.range, band: g.band, steady: g.steady, tol: g.tol, ref: g.ref, u: g.u, base: moveBase(ln.kind, g.last), rise: g.rise });
         g.ok = fit.ok; g.dir = fit.dir;
-        if (fit.ok) { g.okAt = ctx.time; g.goodT += dt; }
+        g.okRun = fit.ok ? g.okRun + dt : 0;
+        // a line up or down: the high or low voice is held a moment before the brush moves
+        if (fit.ok) { g.goodT += dt; g.noteSum += st; g.noteN++; if (!way || g.okRun >= HOLD) g.okAt = ctx.time; }
       } else {
-        g.ok = false; g.silentT += dt;
+        g.ok = false; g.okRun = 0;
+        if (!g.fromPlay) g.silentT += dt;
       }
-      const moving = g.on && (g.ok || ctx.time - g.okAt < GRACE);
+      const moving = g.on && ctx.time - g.okAt < GRACE;
       if (moving) g.u = Math.min(1, g.u + dt / lineSeconds(ln, L.sec));
       // a quiet moment: the line is named again and made a little easier; it never passes by itself
       if (g.on) g.remindT = 0;
@@ -361,8 +449,9 @@ const def = {
       if (ln) {
         const col = KIND[ln.kind].color;
         let top = null, bot = null;
-        if (ln.kind === "high") { top = R; bot = R * g.band; }
-        else if (ln.kind === "low") { top = -R * g.band; bot = -R; }
+        const base = moveBase(ln.kind, g.last);
+        if (ln.kind === "high") { bot = Math.max(base + g.rise, Math.min(g.rise, LEAST_ST)); top = Math.max(R, bot + 1); }
+        else if (ln.kind === "low") { top = Math.min(base - g.rise, -Math.min(g.rise, LEAST_ST)); bot = Math.min(-R, top - 1); }
         else if (ln.kind === "steady") { const r = g.ref ?? 0; top = r + g.steady; bot = r - g.steady; }
         else { const want = (lerp(ln.a[1], ln.b[1], g.u) - 0.5) * 2 * R; top = want + g.tol * 2 * R; bot = want - g.tol * 2 * R; }
         c.save(); c.globalAlpha = 0.35 + 0.15 * Math.sin(ctx.time * 4); c.fillStyle = col;
@@ -392,7 +481,8 @@ const def = {
       // the line's instruction, and a nudge when the voice is not there yet
       if (g.phase === "paint" && ln) {
         let hint = ctx.t(KIND[ln.kind].key);
-        if (sensors && g.silentT > 2.5) hint = ctx.t("shapeMakeSound");
+        if (g.fromPlay) hint = ctx.t("pitchCheck");
+        else if (sensors && g.silentT > 2.5) hint = ctx.t("shapeMakeSound");
         else if (sensors && g.whisperT > 2 && !g.on) hint = ctx.t("pitchNoWhisper");
         else if (g.on && !g.ok) hint = ctx.t(g.dir > 0 ? "pitchHigher" : g.dir < 0 ? "pitchLower" : "shapeSteadier");
         c.save(); c.fillStyle = "rgba(255,255,255,0.94)"; rr(c, W / 2 - 330, 22, 660, 64, 32); c.fill(); c.restore();
@@ -452,7 +542,10 @@ const def = {
           highest_hz: sens && g.highHz ? Math.round(g.highHz) : null,
           pitch_range_semitones: sens ? st : null,
           voiced_time_pct: g.playT ? Math.round((g.voiceT / g.playT) * 100) : 0,
-          final_band: Math.round(g.band * 100) / 100,
+          final_rise_semitones: L.rule === "way" ? Math.round(g.rise * 10) / 10 : null,
+          middle_note_from: sens ? g.centerFrom : null,
+          new_voice_checks: g.rechecks,
+          far_pitch_sec: Math.round(g.farT * 10) / 10,
           final_steady_semitones: Math.round(g.steady * 10) / 10,
           final_range_semitones: Math.round(g.range * 10) / 10,
         },

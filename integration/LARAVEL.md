@@ -211,7 +211,15 @@ Show that clearly, because touch results are not measured by the camera or micro
 - If the games are hosted on another domain (for example Render), add `parent=<LinguaLink360 origin>` to the
   link and set `FRAME_ANCESTORS` on the games server so the iframe is allowed.
 
-## 9. Offline (later, with the mobile app)
+## 9. What changed in v6.9 for LinguaLink360
+
+- New game **Hold the Sound** (`sustain`), with its own assignment settings, progress table and report. See
+  [HOLD-THE-SOUND.md](HOLD-THE-SOUND.md).
+- The games give no instructions any more. The level card has no "How to play" steps or goal text, and no game
+  speaks prompts or praise. The therapist guides the patient. Word Garden still speaks the practice word.
+- The "Spoken instructions" setting is gone. A saved `voicePrompts` preference is ignored.
+
+## 10. Offline (later, with the mobile app)
 
 The same folder can be bundled inside the Flutter patient app (in a WebView). Results then queue on
 the device and are sent to `play.result` when the phone is back online. Each result already carries

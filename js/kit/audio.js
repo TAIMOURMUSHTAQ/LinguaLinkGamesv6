@@ -159,11 +159,9 @@ function utter(text, lang, rate, done) {
   } catch { speaking = false; return false; }
 }
 
-// Optional spoken prompts and praise (Settings > Spoken prompts).
-export function say(text, lang = "en") {
-  if (!voiceOn) return;
-  utter(text, lang, 0.95);
-}
+// 6.9: no spoken instructions or praise (the therapist guides the patient). Kept as a no-op so older
+// callers need no change; only Word Garden's practice word (speakWord) is still spoken.
+export function say() {}
 
 // Speak a single practice word for Word Garden (always allowed, the child taps "Hear it").
 export function speakWord(word, lang = "en", done) {

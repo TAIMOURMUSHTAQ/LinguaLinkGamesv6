@@ -63,6 +63,7 @@
       <button id="mapWho" class="pill pill-btn map-who" type="button" hidden></button>
       <button class="pill pill-btn music-toggle map-music" type="button" aria-pressed="true"><span class="music-icon" aria-hidden="true">🎵</span> <span class="music-label" data-i18n="musicOn">Music on</span></button>
     </header>
+    <div id="mapModules" class="map-modules" role="group" hidden></div>
     <div class="map-stage" id="mapStage">
       <svg class="map-path" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path id="mapPathLine" d="" /></svg>
       <div id="mapNodes" class="map-nodes"></div>
@@ -148,7 +149,6 @@
             <fieldset class="checks">
               <label class="check" for="setSound"><input id="setSound" type="checkbox"> <span data-i18n="soundFx">Sound effects</span></label>
               <label class="check" for="setMusic"><input id="setMusic" type="checkbox"> <span data-i18n="music">Background music</span></label>
-              <label class="check" for="setVoice"><input id="setVoice" type="checkbox"> <span data-i18n="spoken">Spoken instructions</span></label>
               <label class="check" for="setCam"><input id="setCam" type="checkbox"> <span data-i18n="cameraPreview">Show camera preview</span></label>
               <label class="check" for="setOnlineSpeech"><input id="setOnlineSpeech" type="checkbox"> <span data-i18n="onlineSpeech">Allow online word check (Word Garden audio is sent to the browser's speech service)</span></label>
               <label class="check" for="setWholeHand"><input id="setWholeHand" type="checkbox"> <span data-i18n="wholeHand">Hand games: use the whole hand (no single finger needed)</span></label>

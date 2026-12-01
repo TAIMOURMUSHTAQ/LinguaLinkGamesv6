@@ -144,7 +144,7 @@ test("Colour by Voice: levels 4 and 5 follow the height of each line with a slid
   assert.equal(g2.u, 0);
 });
 
-test("Colour by Voice: no Level 0 means the shared voice check; touch mode colours while dragging", () => {
+test("Colour by Voice: no Level 0 means the shared voice check; voice only, a finger colours nothing", () => {
   const m = mic(), ctx = makeCtx({ mode: "sensors", mic: m });
   const g = def.create(ctx);
   assert.equal(g.phase, "check");
@@ -153,13 +153,15 @@ test("Colour by Voice: no Level 0 means the shared voice check; touch mode colou
   assert.equal(pitch.rememberedCenter(), 180, "Voice Painter can use the same check");
   const g2 = def.create(makeCtx({ mode: "sensors", mic: mic() }));
   assert.equal(g2.phase, "ready", "the second game of the visit needs no new check");
-  // touch
+  // voice only: no touch controls, and a finger or keys colour nothing
+  assert.equal(def.voiceOnly, true);
   const tc = makeCtx();
   const tg = def.create(tc); tg.start();
+  assert.equal(tg.onPointer, undefined, "no touch handler");
   for (let i = 0; i < 60; i++) { tc.time += 1 / 30; tg.update(1 / 30); }
-  tc.pointer.down = true; tg.onPointer("down", 600, 370);    // the middle: steady
+  tc.pointer.down = true; tc.keys.add("ArrowUp");
   for (let i = 0; i < 30 * 6; i++) { tc.time += 1 / 30; tg.update(1 / 30); }
-  assert.equal(tg.pic, 1, "the road was coloured by holding the finger still");
+  assert.equal(tg.pic, 0); assert.equal(tg.u, 0, "nothing was coloured without a voice");
 });
 
 test("Colour by Voice is a full game: registry, Level 0, stickers and Urdu", async () => {
@@ -233,4 +235,114 @@ test("Animal Moves: the camera follows one person and zooms in on a player stand
   assert.equal(zoomFor(raw(standing(0.95, 0.5, 16 / 9)), 16 / 9), null, "a near player: the whole picture");
   let e = null; for (let i = 0; i < 60; i++) e = easeZoom(e, z); assert.ok(Math.abs(e.s - z.s) < 1e-6);
   for (let i = 0; i < 80; i++) e = easeZoom(e, null); assert.equal(e, null, "back to the whole picture when not needed");
+});
+
+// ---- 6.8: Colour by Voice works for any voice: a man, a woman or a child ----
+const hzAt = (center, st) => center * Math.pow(2, st / 12);
+function runShapes(ctx, m, g, sec, f) {
+  for (let i = 0; i < sec * 30 && !g.done; i++) { ctx.time += 1 / 30; sing(m, f()); g.update(1 / 30); }
+}
+
+test("Colour by Voice: a man after a woman's voice check gets a new check, then colours", () => {
+  pitch.rememberCenter(220);                         // a woman did the voice check earlier this visit
+  const m = mic(), ctx = makeCtx({ mode: "sensors", mic: m });
+  const g = def.create(ctx); g.start();
+  assert.equal(g.phase, "ready");
+  runShapes(ctx, m, g, 5, () => (g.phase === "paint" ? 110 : null));    // a man's voice on the road
+  assert.ok(ctx.events.some((e) => e.type === "new_voice"), "a different voice is noticed");
+  assert.equal(g.phase, "check");
+  runShapes(ctx, m, g, 4, () => 110);                // his "aaah"
+  assert.equal(g.center, 110);
+  assert.equal(pitch.rememberedCenter(), 110, "Voice Painter uses his voice too");
+  // now his own high, steady and low voice colours level 1
+  runShapes(ctx, m, g, 120, () => { const ln = g.phase === "paint" ? g.lines[g.line] : null; return ln ? hzAt(110, { high: 2.5, low: -2.5, steady: 0.2 }[ln.kind]) : null; });
+  assert.ok(g.done); assert.equal(g.result().metrics.lines_coloured, 6);
+  assert.equal(g.result().metrics.middle_note_from, "new_voice_check");
+  assert.equal(g.result().metrics.new_voice_checks, 1);
+});
+
+test("Colour by Voice: a woman after a man's Level 0 gets a new check; a child's big mouse voice does not", () => {
+  VP.saveVoice({ done: true, pitch: { lo: 95, hi: 140, mid: 110 } });
+  const m = mic(), ctx = makeCtx({ mode: "sensors", mic: m });
+  const g = def.create(ctx); g.start();
+  runShapes(ctx, m, g, 5, () => (g.phase === "paint" ? 220 : null));
+  assert.ok(ctx.events.some((e) => e.type === "new_voice"));
+  // a child (own Level 0) whose first line is a line up (level 2, the tent), in a big high voice
+  mem.clear(); pitch.resetVoiceCheck();
+  VP.saveVoice({ done: true, pitch: { lo: 220, hi: 330, mid: 260 } });
+  const m2 = mic(), c2 = makeCtx({ mode: "sensors", mic: m2, level: def.levels[1], levelIndex: 1 });
+  const g2 = def.create(c2); g2.start();
+  runShapes(c2, m2, g2, 5, () => (g2.phase === "paint" ? hzAt(260, 6) : null));
+  assert.ok(!c2.events.some((e) => e.type === "new_voice"), "6 semitones up on a line going up is the same child");
+  assert.ok(g2.line >= 1 || g2.u > 0, "and it colours");
+});
+
+test("Colour by Voice: up after a low line rises from that note; a moment's blip does not colour", () => {
+  const { moveBase, voiceFits } = shapes;
+  assert.equal(moveBase("high", -3), -3, "up from a low note");
+  assert.equal(moveBase("high", 2.5), 0, "up after a high line: above the middle note again, never higher and higher");
+  assert.equal(moveBase("low", 3), 3, "down from a high note");
+  assert.equal(moveBase("low", -2), 0);
+  assert.equal(moveBase("steady", -3), 0);
+  const up = { kind: "high", a: [0, 0], b: [0, 1] };
+  assert.ok(voiceFits(up, 0.8, { range: 5, band: 0.4, base: -3, rise: 2 }).ok, "up from the low note to a little above the middle");
+  assert.ok(!voiceFits(up, 0, { range: 5, band: 0.4, base: -3, rise: 2 }).ok, "back on the middle note is not high");
+  assert.ok(!voiceFits({ kind: "low" }, 0, { range: 5, band: 0.4, base: 3, rise: 2 }).ok, "nor is it low after a high line");
+  assert.ok(!voiceFits(up, 1.5, { range: 5, band: 0.4, base: 0, rise: 2 }).ok, "1.5 above the middle is not high yet");
+  // a blip: 0.2 s of a high voice, then the middle note, again and again: the pole never colours
+  VP.saveVoice({ done: true, pitch: { lo: 200, hi: 300, mid: 245 } });
+  const m = mic(), ctx = makeCtx({ mode: "sensors", mic: m });
+  const g = def.create(ctx); g.start();
+  runShapes(ctx, m, g, 12, () => (g.phase === "paint" ? 245 : null));      // the road (steady)
+  assert.equal(g.pic, 1);
+  let k = 0;
+  runShapes(ctx, m, g, 10, () => (g.phase === "paint" ? ((k++ % 30) < 6 ? hzAt(245, 3) : 245) : null));
+  assert.equal(g.u, 0, "blips of 0.2 s do not colour the line going up");
+});
+
+test("Colour by Voice: no voice heard in the check means no guessed note: the first voice sets it", () => {
+  const m = mic(), ctx = makeCtx({ mode: "sensors", mic: m });
+  const g = def.create(ctx); g.start();
+  assert.equal(g.phase, "check");
+  runShapes(ctx, m, g, 12, () => null);              // two checks with no voice
+  assert.ok(ctx.events.some((e) => e.type === "voice_check" && e.from_play));
+  runShapes(ctx, m, g, 30, () => (g.phase === "paint" ? 120 : null));     // a man on the road
+  assert.ok(Math.abs(g.center - 120) < 1, `middle note ${g.center}`);
+  assert.equal(g.pic, 1, "the road was coloured with his own steady note");
+  assert.equal(g.result().metrics.middle_note_from, "first_voice");
+});
+
+test("Colour by Voice: a pitch more than an octave away (another voice, a noise) is not used", () => {
+  const m = mic(), ctx = makeCtx({ mode: "sensors", mic: m });
+  const g = def.create(ctx); g.start();
+  runShapes(ctx, m, g, 4, () => (g.phase === "check" ? 245 : null));   // the child's check
+  assert.equal(g.center, 245);
+  runShapes(ctx, m, g, 8, () => (g.phase === "paint" ? 640 : null));
+  assert.equal(g.u, 0); assert.equal(g.pic, 0);
+  assert.ok(g.result().metrics.far_pitch_sec > 3);
+});
+
+test("Balloon Breeze level 1: a held ooo in the E round never fills, even with an odd unsure moment", async () => {
+  const breeze = (await import("../js/games/breeze.js")).default;
+  const { forgetVowels } = await import("../js/kit/vowelcheck.js");
+  forgetVowels();
+  let frame = 0, otherEvery = 8;
+  const m = { voiced: false, speech: false, periodic: false, hiss: false, selfSound: false, level01: 0, rise: 0, vowel: null, formants: null, personal: null, print: [1], templates: {},
+    isVowel() { return false; }, isClearVowel() { return false; }, setAnchors(a) { this.personal = a; },
+    // "ooo": clearly another vowel on most frames, unsure on every 8th; quite close to E when unsure
+    clearlyOtherThan() { this.otherVowel = "ooo"; return otherEvery > 0 && frame % otherEvery !== 0; },
+    similarity() { return 0.6; }, heardTemplate() { return "ooo"; } };
+  const run = (g, sec) => { for (let i = 0; i < sec * 20; i++) { frame++; g.update(0.05); } };
+  const ctx = makeCtx({ mode: "sensors", mic: m, level: breeze.levels[0], faceBase: {} });
+  const g = breeze.create(ctx); g.start();
+  run(g, 2.4);
+  g.learn = null; g.sound = "ehh";                         // the E round, A already learnt
+  Object.assign(m, { voiced: true, speech: true, periodic: true, vowel: "ooo" });
+  run(g, 8);
+  assert.equal(g.progress, 0, "the balloon stays empty");
+  // a sound the test is truly unsure of (never clearly another vowel) still fills slowly on level 1
+  otherEvery = 0;
+  run(g, 3);
+  assert.ok(g.progress > 0, `an unsure sound fills slowly: ${g.progress}`);
+  forgetVowels();
 });

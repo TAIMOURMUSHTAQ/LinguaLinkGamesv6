@@ -6,7 +6,9 @@ import { load } from "./storage.js";
 import { SOUNDS_EN } from "./wordlist.js";
 import { isSound } from "./wordgarden.js";
 
-export const GAME_IDS = ["breeze", "glide", "pitch", "shapes", "mouth", "firefly", "garden", "letters", "numbers", "balance", "body"];
+export const GAME_IDS = ["breeze", "glide", "pitch", "shapes", "sustain", "mouth", "firefly", "garden", "letters", "numbers", "balance", "body"];
+// Hold the Sound modules (kit/sustain.js MODULES)
+export const SUSTAIN_MODULES = ["a", "e", "o", "u", "m", "s", "h"];
 // Word Garden: "all" (the game's mix) or any sound of the articulation word list (kit/wordlist.js)
 export const GARDEN_SOUNDS = ["all", ...SOUNDS_EN.map((s) => s.id)];
 export const GARDEN_ACCENTS = ["en-US", "en-GB", "en-IN"];
@@ -44,6 +46,13 @@ const DEFAULTS = {
   // Each item: {word, picture}. Wrap the target letters in [ ] to highlight them, e.g. "[s]un".
   customWords: null,
   skipSplash: false,       // tests and embedded use
+  // Hold the Sound, set by LinguaLink360 for an assignment (integration/HOLD-THE-SOUND.md):
+  sustainModule: null,     // the module to practise: a, e, o, u, m, s or h (?module=a)
+  sustainModules: null,    // the modules assigned (?modules=a,o): only these are offered on the map
+  sustainDone: null,       // successful practices of this module's level so far, from the server (?done=2)
+  sustainFails: null,      // failed practices of that level so far (?fails=1)
+  sustainLast: null,       // the last practice of this module, ISO date (?last=2026-12-01T10:00:00Z)
+  debug: false,            // ?debug=1, testing only: shows the result sent to the therapist
 };
 
 function bool(v) { return !(v === "0" || v === "false" || v === false); }
@@ -54,13 +63,14 @@ function fromQuery() {
   try { q = new URLSearchParams(window.location.search); } catch { return out; }
   const map = { game: "game", level: "level", mode: "mode", lang: "lang", sound: "gardenSound",
                 assignment: "assignmentId", session: "sessionId", embedded: "embedded", adaptive: "adaptive",
-                unlock: "unlockAll", wordlang: "gardenLang", accent: "gardenAccent", music: "music", splash: "skipSplash", parent: "parentOrigin", variant: "variant", tune: "tune" };
+                unlock: "unlockAll", module: "sustainModule", modules: "sustainModules", done: "sustainDone", fails: "sustainFails", last: "sustainLast", debug: "debug", wordlang: "gardenLang", accent: "gardenAccent", music: "music", splash: "skipSplash", parent: "parentOrigin", variant: "variant", tune: "tune" };
   for (const [k, key] of Object.entries(map)) if (q.has(k)) out[key] = q.get(k);
   if (out.embedded !== undefined) out.embedded = out.embedded === "1" || out.embedded === "true";
   if (out.adaptive !== undefined) out.adaptive = bool(out.adaptive);
   if (out.unlockAll !== undefined) out.unlockAll = bool(out.unlockAll);
   if (out.music !== undefined) out.music = bool(out.music);
   if (out.tune !== undefined) out.tune = out.tune === "1" || out.tune === "true";
+  if (out.debug !== undefined) out.debug = out.debug === "1" || out.debug === "true";
   if (out.skipSplash !== undefined) out.skipSplash = out.skipSplash === "0" || out.skipSplash === "false";
   return out;
 }
@@ -75,6 +85,13 @@ export function normalise(cfg) {
   // up to 10: Air Letters has 10 levels (the game itself limits it to its own number of levels)
   if (cfg.level != null) cfg.level = Math.min(10, Math.max(1, parseInt(cfg.level, 10) || 1));
   if (cfg.embedded) cfg.skipSplash = true;
+  // Hold the Sound: only known modules; counts are whole numbers; a list may come as "a,o" or an array
+  if (!SUSTAIN_MODULES.includes(cfg.sustainModule)) cfg.sustainModule = null;
+  if (typeof cfg.sustainModules === "string") cfg.sustainModules = cfg.sustainModules.split(",");
+  cfg.sustainModules = Array.isArray(cfg.sustainModules) ? cfg.sustainModules.map((m) => String(m).trim().toLowerCase()).filter((m) => SUSTAIN_MODULES.includes(m)) : null;
+  if (cfg.sustainModules && !cfg.sustainModules.length) cfg.sustainModules = null;
+  for (const k of ["sustainDone", "sustainFails"]) cfg[k] = cfg[k] == null || cfg[k] === "" ? null : Math.max(0, parseInt(cfg[k], 10) || 0);
+  if (cfg.sustainLast && !Number.isFinite(Date.parse(cfg.sustainLast))) cfg.sustainLast = null;
   // parentOrigin must be a bare origin such as https://app.lingualink360.com
   if (cfg.parentOrigin) { try { cfg.parentOrigin = new URL(cfg.parentOrigin).origin; } catch { cfg.parentOrigin = null; } }
   return cfg;

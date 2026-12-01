@@ -1,5 +1,118 @@
 # Changelog
 
+## 6.9.0 (2026-12-01)
+
+### New game: Hold the Sound (`sustain`)
+Hold one sound for longer and longer, set up and followed by the therapist.
+- **Seven modules:** A "aaa", E "eee", O "ooo", U "uuu", M "mmm" (lips closed), S "sss" and H "haaa"
+  (a breath, then "aaa"). Each has its own friend: a balloon, kite, bubble, moon, bee, snake or the wind.
+- **Four levels:** hold for 5, 10, 15 and 20 seconds, with a flag at half.
+  - Before the flag, a break sends the hold back to the start.
+  - After the flag, a break sends it back to the flag only, and the second half must be held in one go.
+- **A break** is the sound stopping for more than 0.3 s, or another sound. M counts "maaa" as a break,
+  S counts a voice as a break, and H needs the breath again after every break.
+- **The next level** opens after 3 successful practices of the current one. Stop ends a practice as failed,
+  and failed practices are counted separately.
+- **The patient sees pictures and practice dots only:** no numbers, no clock, no report. The result is not
+  kept in the device's history and does not appear in the Grown-ups area.
+- **The therapist gets one result per practice:**
+  - longest hold;
+  - voice breaks, split before and after the checkpoint;
+  - successful and failed practices;
+  - average hold, time to the checkpoint and right-sound share;
+  - days since the last practice.
+- **LinguaLink360:** the module is set per assignment (`module`, `level`), and the server sends its counts
+  (`done`, `fails`, `last`), so progress follows the patient. See `integration/HOLD-THE-SOUND.md`.
+- `?debug=1` (testing only) shows the result that would be sent.
+- New engine options: `privateResults`, a game's own level title (`levelTitle`), and
+  `emitResult(..., { local: false })`.
+
+### Hold the Sound: O, U and S tuned
+Measured with recorded voices of a man, a woman and a child, through the real microphone code.
+- **O and U are judged against each other.** At a woman's pitch (about 210 Hz) both read between the
+  textbook O and U. Her O was recognised 15% of the time and her U 0%, although her two vowels are clearly
+  apart. Now a sound counts as the target when it is clearly closer to it than to the partner (and not near
+  A, E or I), and as a break when it is clearly closer to the partner. Her O and U are now recognised, and a
+  U in the O module (or an O in the U module) is a break for every voice.
+- **Learning the patient's own O or U** uses only sounds that are clearly the target, so a U said in the O
+  module on the first practice is never learnt as the patient's O.
+- **S:** the hiss must be centred high, as an "sss" is (measured 5.7 kHz for an adult, 7.3 kHz for a child).
+  A noise centred low ("shh" about 2.8 kHz, "fff", a breath or a whisper) is now a break instead of a pause.
+- **H:** the breath must be one unbroken breath of at least 0.15 s. The first moment of any vowel, before
+  its pitch is found, no longer counts as the "h".
+- New microphone reading `hissShape` (`ratio`, `centre`) for this.
+
+### Checking recognition with real voices
+- **The voice recorder** (`lab/record.html`, internal) now collects:
+  - every sound the games ask for (A, E as in egg, E as in see, O, U, M, S, H), each held 8 s, twice;
+  - the room with nobody speaking;
+  - decoys that must not count: "maaa", "shhh", "fff", a whispered "aaa", and normal talking;
+  - a new "room" field (quiet, normal or noisy).
+- **New accuracy checker** (`tests/accuracy/check.mjs`). It plays every speaker's recordings through Chrome's
+  microphone into exactly the code the game uses, before and after the game learns the voice. It reports
+  per module and per speaker group:
+  - how much of each held sound is recognised;
+  - whether a steady hold completes a 5 s practice;
+  - false breaks;
+  - how often other sounds wrongly count.
+
+  It judges against pass marks and writes a report with numbers only, no audio. See
+  `tests/accuracy/README.md` for the recording plan.
+- `tests/accuracy/make-sample.mjs` makes generated-voice samples to try the checker. They are not real voices.
+
+### Fixed with the accuracy checker
+- **O and U with one of them learnt:** once a woman's own O was learnt, her U counted as O in the O module,
+  and her U could never be learnt. Vowels not learnt yet carry a small penalty in the comparison, and the
+  nearest learnt vowel to her U was her O. The O/U comparison now uses the textbook vowels only, and a learnt
+  vowel decides alone only when both O and U are learnt.
+- **Slow phones:** the engine gives a game at most 0.05 s per frame. At 10–20 frames a second, a 5 s hold
+  needed 5–10 real seconds. Hold the Sound now counts real seconds.
+- The vowel learning is shared by the game and the checker (`makeLearner` in `kit/sustain.js`).
+
+### Guided by the therapist: no instructions or spoken prompts
+- The level card of every game has no "How to play" steps or goal text, only the level, the controls and Start.
+- No game speaks any more. This removes the "Say A, aaa" prompts in Balloon Breeze and Sky Glide, the
+  end-of-game praise, and every spoken instruction. The "Spoken instructions" setting is removed.
+- Kept: the short on-screen hints during play, and Word Garden's spoken practice word.
+
+
+### Colour by Voice is voice only
+- Touch and arrow-key controls are removed: only the voice colours the lines.
+- In touch mode the level card says the game needs the voice and offers only Back to map.
+- In automatic mode the card no longer says "Touch works too".
+- If the microphone is blocked or missing, the game does not switch to touch. It shows "The
+  microphone is needed" with Try again and Back to map.
+- New engine flag `voiceOnly`, which any other game can use.
+
+### Colour by Voice works the same for a man, a woman or a child
+Reported: a woman's voice coloured the "high" lines easily and a man's the "low" lines.
+- **Why:** "high" and "low" are measured from a middle note. That note was remembered for 30
+  minutes (and kept in the device's Level 0 profile when no player was chosen), so the next person
+  was judged against someone else's voice. If the voice check heard nothing, a guessed 250 Hz was
+  used, which is far above a man's voice. And "high" began only about 1.4 semitones above the middle,
+  within the natural rise and fall of speech.
+- **A new voice is noticed:** when the middle note came from earlier, the first 2 seconds of voice
+  are compared with what the lines ask. More than 6 semitones away (a man is about 12 below a woman)
+  starts a new "aaah" check at once ("A new voice!"), and the picture goes on where it was.
+- **"Check my voice again (a new player)"** on the level card of Colour by Voice and Voice Painter.
+- **No guessed note:** if the check hears no voice, the first moment of colouring sets the middle note.
+- **Up and down are moves:** a line going up asks for a rise of 2 semitones from the note of the line
+  before when that note was low, or else from the middle note; a line going down the same way down.
+  A high voice is always at least 0.75 semitones above the middle note (and a low one below it), so
+  coming back to the middle note after a low line is not "high".
+  The high or low voice must be held 0.3 seconds before the brush moves, so a moment's wobble does not
+  colour.
+- **Other voices and noise:** pitches more than an octave from the middle note are not used.
+- The speech detector (Silero) is not used for these games: in our tests it does not count held
+  vowels or hums as speech, and those are what the games ask for.
+- New report fields: `middle_note_from`, `new_voice_checks`, `far_pitch_sec`, `final_rise_semitones`.
+
+### Balloon Breeze: a held "ooo" no longer fills the E round
+- **Why:** on level 1 a sound the game is unsure of fills the balloon slowly. A held "ooo" is clearly
+  O on nearly every frame, but the odd frame in between was unsure and filled a little.
+- **Fix:** a vowel clearly heard as another one stays "another vowel" for 0.6 s, and an unsure sound
+  fills slowly only after it has lasted 0.3 s. A truly unclear sound still fills slowly on level 1.
+
 ## 6.8.0 (2026-11-29)
 
 ### Word Garden checks the sound in each word

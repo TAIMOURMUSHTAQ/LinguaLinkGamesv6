@@ -95,12 +95,16 @@ function updateHistory(id, patch) {
 
 // Records the result on the device at once and returns. Sending happens in the background;
 // `onDelivery` is called with the delivery status whenever it changes.
-export function emitResult(result, config, onDelivery = () => {}) {
+// local: false keeps the result out of the device's history (a game whose results are for the
+// therapist only); it is still sent, and still waits in the outbox when it cannot be sent.
+export function emitResult(result, config, onDelivery = () => {}, { local = true } = {}) {
   const delivery = { local: false, parent: "none", server: config.resultUrl ? "sending" : "none" };
   // 1. local history (with a short event log, to keep it small)
-  const hist = load("history", []);
-  hist.unshift({ ...result, events: result.events.slice(0, 60), delivery });
-  delivery.local = save("history", hist.slice(0, HISTORY_MAX));
+  if (local) {
+    const hist = load("history", []);
+    hist.unshift({ ...result, events: result.events.slice(0, 60), delivery });
+    delivery.local = save("history", hist.slice(0, HISTORY_MAX));
+  }
   // 2. parent page
   const target = parentTarget(config);
   if (target) {

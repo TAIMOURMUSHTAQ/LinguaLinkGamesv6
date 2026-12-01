@@ -142,6 +142,7 @@ const def = {
   input: "mic",
   mic: { pitch: true, onDb: 8, offDb: 5, pitchSmooth: 4 },
   inputLabel: "Microphone (a higher voice paints higher)",
+  recheckVoice: true,
   touchLabel: "Drag up and down on the screen, or use the arrow keys",
   skills: ["High and low voice", "Sliding the voice up and down", "Keeping the same note"],
   howTo: [

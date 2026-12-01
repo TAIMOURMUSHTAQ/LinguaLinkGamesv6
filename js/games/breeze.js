@@ -15,7 +15,6 @@ import { sun, rainbow, cloudLayer, farBalloon, flock, swayTree, flowerRow, windS
 import { clampScore } from "../kit/results.js";
 import { savedVowels, rememberVowels, savedPrints, rememberPrints, learnPrint, VOWEL_LETTER } from "../kit/vowelcheck.js";
 import { learnVowel } from "../kit/vowel.js";
-import { speakWord } from "../kit/audio.js";
 import { noteRound } from "../kit/voiceprofile.js";
 
 // lenience: 1 accepts close neighbours (ooo for uuu), 0 needs a clear match. It tightens level by level.
@@ -43,6 +42,10 @@ export function scoreBreeze({ roundsDone, rounds, steadyPct = null }) {
 const READY_SEC = 2.2; // the round's prompt ("Say A, aaa") is shown and said before it listens
 const LEARN_SEC = 1.6; // voice time used to learn a vowel the first time it is held
 const MATCH_SEC = 0.2; // the right sound must last this long before the balloon fills
+// Another vowel stays "another vowel" for a moment after it was last clearly heard (OTHER_HOLD), and an
+// unsure sound fills slowly only after it has lasted a moment (UNSURE_SEC): a held "ooo" when E is
+// asked is clearly O on nearly every frame, and the odd unsure frame in between must not fill.
+const OTHER_HOLD = 0.6, UNSURE_SEC = 0.3;
 const REPROMPT_SEC = 8; // silence this long: the round's sound is said again (the round never ends by itself)
 
 const BALLOON = { aah: "#ff7aa2", ooo: "#7ab8ff", ehh: "#9be38f", eee: "#ffc94a", uuu: "#c49bff" };
@@ -157,6 +160,8 @@ const def = {
       soundsUsed: [],
       lenience: L.lenience,
       wrongT: 0,           // how long another sound has been going on
+      otherHold: 0,        // seconds left during which the last clearly-other vowel still counts
+      unsureT: 0,          // how long an unsure sound (neither the vowel asked for nor another) has lasted
       matchT: 0, missT: 0, // how long the sound asked for has lasted, and a short gap allowed in it
       heardAs: null,       // the vowel it sounded like, shown as a hint
       targetFrames: 0,     // voice frames that matched the sound asked for
@@ -185,7 +190,7 @@ const def = {
       g.sound = soundForRound(L, g.round);
       g.soundsUsed.push(g.sound);
       (g.bySound[g.sound] ||= { rounds: 0, done: 0, longest_hold_sec: 0 }).rounds++;
-      g.wrongT = 0; g.heardAs = null;
+      g.wrongT = 0; g.heardAs = null; g.otherHold = 0; g.unsureT = 0;
       g.progress = 0; g.hold = 0; g.roundLongest = 0; g.roundTime = 0; g.holdDb = []; g.failed = false;
       g.stars = Array.from({ length: STEPS - 1 }, (_, i) => ({ p: (i + 1) / STEPS, got: false }));
       g.ready = READY_SEC;
@@ -193,14 +198,14 @@ const def = {
       const known = sensors0 && (ctx.mic.templates ? ctx.mic.templates[g.sound] : ctx.mic.personal && ctx.mic.personal[g.sound]);
       g.learn = sensors0 && !known ? { sound: g.sound, samples: [], prints: [], lastPrint: null, voiceT: 0 } : null;
       ctx.event("round_start", { round: g.round + 1, sound: g.sound, target_sec: g.target, learning: !!g.learn });
-      // the prompt is always said (not only with spoken instructions on): "Say A, aaa"
+      // the round's sound is shown ("A, aaa"); it is not spoken
       sayPrompt();
       g.quietT = 0;
     };
     // "Say A, aaa": at the start of each round, and again after REPROMPT_SEC of silence
     const sayPrompt = () => {
-      if (ctx.mode === "sensors") speakWord(ctx.t("sayLetter", { l: VOWEL_LETTER[g.sound], s: ctx.t("snd_" + g.sound) }), ctx.lang || "en");
-      else ctx.say("sayTarget", { s: ctx.t("snd_" + g.sound) });
+      // 6.9: not spoken any more (the therapist guides); the letter is shown on screen
+      ctx.say("sayTarget", { s: ctx.t("snd_" + g.sound) });
     };
     // A grown-up can move on from a round; otherwise a round waits for the child (no time limit).
     const skipRound = () => {
@@ -283,11 +288,15 @@ const def = {
         // A voice that is clearly another vowel (the reference fingerprints or the resonances say so)
         // never counts, on any level, and is never learnt: only a sound the test is unsure of gets the
         // slower fill.
-        const other = !match && heard && mic.clearlyOtherThan ? mic.clearlyOtherThan(g.sound) : false;
+        const otherNow = !match && heard && mic.clearlyOtherThan ? mic.clearlyOtherThan(g.sound) : false;
+        if (otherNow) g.otherHold = OTHER_HOLD; else if (match) g.otherHold = 0; else g.otherHold = Math.max(0, g.otherHold - dt);
+        const other = otherNow || (!match && heard && g.otherHold > 0);
         // A graded match: the closer the sound is to the vowel asked for, the faster the balloon fills.
         // Each level sets how close it must be (L.minSim: 0.2 on level 1 up to 0.7 on level 5).
         const sim = !match && heard && !other && mic.similarity ? mic.similarity(g.sound) : null;
-        const partial = other ? 0 : g.learn ? 1 : sim != null ? (sim >= L.minSim ? Math.max(0.3, sim) : 0) : (L.partial || 0);
+        let partial = other ? 0 : g.learn ? 1 : sim != null ? (sim >= L.minSim ? Math.max(0.3, sim) : 0) : (L.partial || 0);
+        // an unsure sound fills only once it has lasted a moment (not while learning: that is the child's voice)
+        if (!g.learn && !match && partial > 0) { g.unsureT += dt; if (g.unsureT < UNSURE_SEC) partial = 0; } else g.unsureT = 0;
         g.rate = match && g.matchT >= MATCH_SEC ? 1 : heard && partial > 0 ? partial : 0;
         voicing = g.rate > 0;
         if (match) { g.targetFrames++; g.wrongT = 0; g.heardAs = null; }
